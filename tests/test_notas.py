@@ -2,14 +2,7 @@
 
 from datetime import date
 
-import pytest
-
 from app.ingest.notas import separar_notas
-
-# Ejercicio en curso: mientras la función lance NotImplementedError, estos tests cuentan
-# como falla esperada y el CI sigue en verde. Cualquier otro error SÍ falla.
-# Borra estas líneas cuando termines la función.
-pytestmark = pytest.mark.xfail(raises=NotImplementedError, reason="ejercicio en curso")
 
 
 def test_quita_nota_de_articulo() -> None:
