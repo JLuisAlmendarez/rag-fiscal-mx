@@ -1,13 +1,6 @@
 """Tests de limpiar_pagina con texto real del RCFF (páginas 1 a 3)."""
 
-import pytest
-
 from app.ingest.limpieza import limpiar_pagina
-
-# Ejercicio en curso: mientras la función lance NotImplementedError, estos tests cuentan
-# como falla esperada y el CI sigue en verde. Cualquier otro error SÍ falla.
-# Borra estas líneas cuando termines la función.
-pytestmark = pytest.mark.xfail(raises=NotImplementedError, reason="ejercicio en curso")
 
 # Así devuelve PyMuPDF el inicio de la página 2 del RCFF: cada línea termina en espacio.
 ENCABEZADO_PAG_2 = (
