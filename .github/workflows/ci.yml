@@ -9,10 +9,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
+      # v7 detecta el formato SHA-256 del repo antes del git init
       - uses: actions/checkout@v7
 
       - uses: astral-sh/setup-uv@v7
@@ -46,3 +50,20 @@ jobs:
       - run: uv sync --frozen
       - name: Tests de integración
         run: uv run --frozen pytest -m integration
+
+  security:
+    # Trivy: vulnerabilidades en dependencias (uv.lock), secretos y configuración (Dockerfile).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Trivy
+        # Fijado al SHA del commit, no al tag: en marzo de 2026 secuestraron los tags de esta action.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          version: v0.77.0

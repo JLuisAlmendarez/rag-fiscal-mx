@@ -18,5 +18,9 @@ COPY migrations ./migrations
 COPY src ./src
 RUN uv sync --frozen --no-dev
 
+# El contenedor no corre como root: si alguien lo compromete, no tiene permisos de administrador.
+RUN useradd --create-home --uid 1000 app
+USER app
+
 # Los PDFs no se copian: se montan como volumen en /app/data.
 CMD ["python", "-m", "app.migrate"]
