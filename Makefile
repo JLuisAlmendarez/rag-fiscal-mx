@@ -1,0 +1,74 @@
+# Comandos frecuentes del proyecto. `make` sin argumentos muestra la ayuda.
+# Cada objetivo documentado lleva un comentario `##` que aparece en `make help`.
+
+.DEFAULT_GOAL := help
+.PHONY: help install env up down restart ps logs migrate db \
+        lint format typecheck test test-int check clean
+
+COMPOSE := docker compose
+
+## ---------- Entorno ----------
+
+install: ## Instala dependencias (genera/actualiza uv.lock) y el hook de pre-commit
+	uv sync
+	uv run pre-commit install
+
+env: ## Crea .env con secretos aleatorios (no sobrescribe uno existente)
+	uv run python scripts/init_env.py
+
+## ---------- Servicios (Docker) ----------
+
+up: ## Levanta Postgres de la app y Langfuse en segundo plano
+	$(COMPOSE) up -d
+
+down: ## Detiene los servicios (los datos se conservan en los volúmenes)
+	$(COMPOSE) down
+
+restart: down up ## Reinicia los servicios
+
+ps: ## Muestra el estado de los servicios
+	$(COMPOSE) ps
+
+logs: ## Sigue los logs; uno solo con: make logs s=langfuse-web
+	$(COMPOSE) logs -f --tail=100 $(s)
+
+migrate: ## Aplica las migraciones pendientes a la base de la app
+	uv run python -m app.migrate
+
+db: ## Abre psql dentro del Postgres de la app
+	$(COMPOSE) exec db psql -U rag -d rag
+
+## ---------- Calidad ----------
+
+lint: ## Revisa el código con ruff (sin modificarlo)
+	uv run ruff check .
+
+format: ## Formatea y corrige lo que ruff puede arreglar solo
+	uv run ruff format .
+	uv run ruff check --fix .
+
+typecheck: ## Revisa tipos con Pyright (modo strict)
+	uv run pyright
+
+test: ## Corre los unit tests
+	uv run pytest
+
+test-int: ## Corre los tests de integración (Postgres real con Docker)
+	uv run pytest -m integration
+
+check: ## Todo lo que corre CI: lint, formato, tipos y unit tests
+	uv run ruff check .
+	uv run ruff format --check .
+	uv run pyright
+	uv run pytest
+
+clean: ## Borra cachés locales (no toca .venv ni los datos de Docker)
+	rm -rf .pytest_cache .ruff_cache
+	find . -type d -name __pycache__ -not -path "./.venv/*" -prune -exec rm -rf {} +
+
+## ---------- Ayuda ----------
+
+help: ## Muestra esta ayuda
+	@awk 'BEGIN {FS = ":.*## "} \
+		/^## / { sub(/^## /, ""); printf "\n\033[1m%s\033[0m\n", $$0; next } \
+		/^[a-zA-Z_-]+:.*## / { printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
