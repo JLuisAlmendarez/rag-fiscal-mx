@@ -1,0 +1,117 @@
+# Transcripción manual de las tablas y fórmulas que los PDFs traen como IMAGEN.
+# PyMuPDF no extrae texto de imágenes: sin este archivo, esos chunks quedarían incompletos.
+#
+# Cada entrada:
+#   huella      sha256 (16 primeros caracteres) de los bytes de la imagen en el PDF.
+#               Si el PDF cambia la imagen (por ejemplo, una tarifa nueva), la huella no
+#               coincide y la ingesta debe fallar hasta que se vuelva a transcribir.
+#   despues_de  texto del renglón que precede a la imagen; el parser inserta `texto`
+#               al terminar el párrafo que contiene esta frase, dentro del artículo.
+#   verificado  false hasta que una persona compare la transcripción contra el PDF.
+#
+# Verificación ya hecha en las tarifas: límites contiguos y cada cuota fija coincide
+# con la anterior + (límite superior - límite inferior) x porcentaje, con ±0.01 de redondeo.
+
+- id: LISR-96-tarifa-mensual
+  ordenamiento: LISR
+  articulo: "96"
+  pagina: 126
+  huella: e3690023895a7fd3
+  tipo: tarifa
+  despues_de: "La retención se calculará aplicando a la totalidad de los ingresos obtenidos en un mes de calendario, la siguiente:"
+  verificado: false
+  texto: |
+    TARIFA MENSUAL
+
+    | Límite inferior ($) | Límite superior ($) | Cuota fija ($) | Por ciento para aplicarse sobre el excedente del límite inferior (%) |
+    |---|---|---|---|
+    | 0.01 | 496.07 | 0.00 | 1.92 |
+    | 496.08 | 4,210.41 | 9.52 | 6.40 |
+    | 4,210.42 | 7,399.42 | 247.24 | 10.88 |
+    | 7,399.43 | 8,601.50 | 594.21 | 16.00 |
+    | 8,601.51 | 10,298.35 | 786.54 | 17.92 |
+    | 10,298.36 | 20,770.29 | 1,090.61 | 21.36 |
+    | 20,770.30 | 32,736.83 | 3,327.42 | 23.52 |
+    | 32,736.84 | 62,500.00 | 6,141.95 | 30.00 |
+    | 62,500.01 | 83,333.33 | 15,070.90 | 32.00 |
+    | 83,333.34 | 250,000.00 | 21,737.57 | 34.00 |
+    | 250,000.01 | En adelante | 78,404.23 | 35.00 |
+
+- id: LISR-152-tarifa-anual
+  ordenamiento: LISR
+  articulo: "152"
+  pagina: 181
+  huella: f761fbe62d2f3e1c
+  tipo: tarifa
+  despues_de: "A la cantidad que se obtenga se le aplicará la siguiente:"
+  verificado: false
+  texto: |
+    TARIFA ANUAL
+
+    | Límite inferior ($) | Límite superior ($) | Cuota fija ($) | Por ciento para aplicarse sobre el excedente del límite inferior (%) |
+    |---|---|---|---|
+    | 0.01 | 5,952.84 | 0.00 | 1.92 |
+    | 5,952.85 | 50,524.92 | 114.29 | 6.40 |
+    | 50,524.93 | 88,793.04 | 2,966.91 | 10.88 |
+    | 88,793.05 | 103,218.00 | 7,130.48 | 16.00 |
+    | 103,218.01 | 123,580.20 | 9,438.47 | 17.92 |
+    | 123,580.21 | 249,243.48 | 13,087.37 | 21.36 |
+    | 249,243.49 | 392,841.96 | 39,929.05 | 23.52 |
+    | 392,841.97 | 750,000.00 | 73,703.41 | 30.00 |
+    | 750,000.01 | 1,000,000.00 | 180,850.82 | 32.00 |
+    | 1,000,000.01 | 3,000,000.00 | 260,850.81 | 34.00 |
+    | 3,000,000.01 | En adelante | 940,850.81 | 35.00 |
+
+- id: LISR-5-formula-MPI
+  ordenamiento: LISR
+  articulo: "5"
+  pagina: 7
+  huella: 55373d6cf38afcd0
+  tipo: formula
+  despues_de: "persona moral residente en México, se obtendrá aplicando la siguiente fórmula:"
+  verificado: false
+  texto: "MPI = (D / U) × (IC)"
+
+- id: LISR-5-formula-MPI2
+  ordenamiento: LISR
+  articulo: "5"
+  pagina: 7
+  huella: 4c001a80e0de08a6
+  tipo: formula
+  despues_de: "pagado en un segundo nivel corporativo se determinará de conformidad con la siguiente fórmula:"
+  verificado: false
+  texto: "MPI₂ = (D / U) × (D₂ / U₂) × (IC₂)"
+
+- id: LISR-5-formula-LA
+  ordenamiento: LISR
+  articulo: "5"
+  pagina: 9
+  huella: 44dd0eba84d8cc78
+  tipo: formula
+  despues_de: "determinará aplicando la siguiente fórmula:"
+  verificado: false
+  texto: "LA = [(D + MPI + MPI₂) × (T)] − ID"
+
+- id: LISR-77-formula-MRU
+  ordenamiento: LISR
+  articulo: "77"
+  pagina: 90
+  huella: eea500b92fbc2eb9
+  tipo: formula
+  # En el PDF, "MRU" es texto y la imagen solo contiene "= (D + MPI + MPI₂) − DN − AC".
+  # El parser debe reemplazar la línea suelta "MRU" que queda después del ancla.
+  despues_de: "monto que resulte por aplicar la siguiente fórmula:"
+  reemplaza_linea: "MRU"
+  verificado: false
+  texto: "MRU = (D + MPI + MPI₂) − DN − AC"
+
+- id: CFF-20-Ter-formula-UDI
+  ordenamiento: CFF
+  articulo: "20-Ter"
+  pagina: 32
+  huella: 918fe8a6e31b62c9
+  tipo: formula
+  despues_de: "El valor de la unidad de inversión se calculará conforme a la siguiente fórmula:"
+  verificado: false
+  # En la imagen es una raíz n-ésima: UDI(d,m) = UDI(d−1,m) * ⁿ√(INPCq / INPCq−1)
+  texto: "UDI(d,m) = UDI(d−1,m) × (INPC(q) / INPC(q−1))^(1/n)"

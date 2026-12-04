@@ -13,28 +13,29 @@ Estado: **fase 0** (base del proyecto).
 ## Arranque local
 
 ```bash
-uv sync                                  # entorno + herramientas de desarrollo
-uv run pre-commit install                # ruff antes de cada commit
-uv run python scripts/init_env.py        # crea .env con secretos aleatorios
-# edita .env: ANTHROPIC_API_KEY y VOYAGE_API_KEY (esta última se crea en MongoDB Atlas)
-
-docker compose up -d                     # Postgres de la app + Langfuse
-docker compose run --rm migrate          # aplica migrations/ (o: uv run python -m app.migrate)
+make install    # dependencias + hook de pre-commit
+make env        # crea .env; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
+                # (la de Voyage se crea en MongoDB Atlas)
+make up         # Postgres de la app + Langfuse
+make migrate    # aplica migrations/
 ```
 
-- Postgres de la app: `localhost:5433` (usuario `rag`, base `rag`)
-- Langfuse: <http://localhost:3000>, con el usuario `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`
+- Postgres de la app: `localhost:5433` (usuario `rag`, base `rag`); `make db` abre psql
+- Langfuse: <http://localhost:3000>, con `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`
   del `.env`. El proyecto y sus llaves se crean solos en el primer arranque.
+
+`make` sin argumentos lista todos los comandos.
 
 ## Calidad
 
 ```bash
-uv run ruff check . && uv run ruff format --check .
-uv run pyright                           # modo strict
-uv run pytest                            # unit tests
-uv run pytest -m integration             # contra Postgres real (Docker vía testcontainers)
-TEST_DATABASE_URL=postgresql://... uv run pytest -m integration   # o contra un Postgres vacío propio
+make check      # lo mismo que CI: ruff, formato, Pyright strict y unit tests
+make test-int   # tests contra Postgres real (Docker vía testcontainers)
+make format     # formatea y corrige lo automático
 ```
+
+Para correr los de integración contra un Postgres vacío propio:
+`TEST_DATABASE_URL=postgresql://... make test-int`.
 
 CI (GitHub Actions) corre ruff, Pyright y los unit tests en cada push y PR, y después los de
 integración. Para bloquear merges, activa la protección de rama en `main` exigiendo el check `CI`.

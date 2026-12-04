@@ -44,7 +44,6 @@ def test_settings_lee_entorno(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.database_url == "postgresql://x@y/z"
     assert s.max_tool_calls == 3
     assert s.embedding_dim == 1024
-
     assert s.voyage_model == "voyage-4-large"
     assert s.voyage_rerank_model == "rerank-3"
 
