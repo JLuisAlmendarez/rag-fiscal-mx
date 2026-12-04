@@ -1,0 +1,44 @@
+"""Configuración leída de variables de entorno (y de `.env` en local)."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Todas las llaves y URLs del proyecto. Nada de esto se escribe en el código."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # Base de datos de la aplicación (Postgres + pgvector)
+    database_url: str = "postgresql://rag:rag@localhost:5433/rag"
+
+    # Capa LLM
+    # En las fases locales solo Claude; "openai" se agrega al cerrarlas.
+    llm_provider: Literal["anthropic"] = "anthropic"
+    anthropic_api_key: SecretStr | None = None
+    anthropic_model: str = "claude-sonnet-5-5"
+
+    # Embeddings y reranking (Voyage; la llave se crea en MongoDB Atlas)
+    voyage_api_key: SecretStr | None = None
+    voyage_model: str = "voyage-4-large"
+    voyage_rerank_model: str = "rerank-3"
+    embedding_dim: int = 1024
+    rerank_candidates: int = 30  # candidatos de la búsqueda híbrida que entran al reranker
+    rerank_top_k: int = 5  # los que recibe el agente
+
+    # Observabilidad
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str = "http://localhost:3000"
+
+    # Guardarraíl del agente
+    max_tool_calls: int = 5
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Una sola instancia por proceso."""
+    return Settings()
