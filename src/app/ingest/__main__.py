@@ -8,9 +8,10 @@ import argparse
 import sys
 
 import psycopg
+import voyageai.error
 
 from app.config import get_settings
-from app.ingest.carga import cargar
+from app.ingest.carga import TopeExcedidoError, cargar
 from app.ingest.embeddings import Embedder, VoyageEmbedder
 from app.ingest.imagenes import ImagenError, cargar_imagenes
 from app.ingest.tuberia import ARCHIVOS, IMAGENES, procesar
@@ -26,6 +27,11 @@ def main(argv: list[str] | None = None) -> int:
         "--reembeber",
         action="store_true",
         help="embebe todo de nuevo (p. ej. al cambiar de modelo)",
+    )
+    parser.add_argument(
+        "--sin-tope",
+        action="store_true",
+        help="ignora EMBEDDING_TOPE_TOKENS (el máximo de tokens de Voyage por corrida)",
     )
     args = parser.parse_args(argv)
     settings = get_settings()
@@ -64,14 +70,37 @@ def main(argv: list[str] | None = None) -> int:
             f"  {len(d.referencias):4} aristas"
         )
 
-    with psycopg.connect(settings.database_url) as conn:
-        r = cargar(conn, documentos, embedder, reembeber=args.reembeber)
+    tope = None if args.sin_tope else settings.embedding_tope_tokens
+    # autocommit: cada lote de vectores se guarda en cuanto llega (ver carga.py).
+    with psycopg.connect(settings.database_url, autocommit=True) as conn:
+        try:
+            r = cargar(conn, documentos, embedder, reembeber=args.reembeber, tope_tokens=tope)
+        except TopeExcedidoError as e:
+            print(
+                f"Tope: {e}. Chunks y aristas ya están cargados, sin llamar a Voyage.\n"
+                "Si el gasto es esperado, corre de nuevo con --sin-tope.",
+                file=sys.stderr,
+            )
+            return 1
+        except voyageai.error.VoyageError as e:
+            print(
+                f"Voyage falló: {e}\nLos lotes que alcanzaron a llegar quedaron guardados; "
+                "la siguiente corrida solo pide lo que falta.",
+                file=sys.stderr,
+            )
+            return 1
 
     print(
         f"Chunks: {r.chunks_nuevos} nuevos, {r.chunks_cambiados} cambiados, "
-        f"{r.chunks_iguales} iguales, {r.chunks_borrados} borrados. Embebidos: {r.embebidos}"
-        + (f" ({voyage.tokens_usados:,} tokens de Voyage)." if voyage else ".")
+        f"{r.chunks_iguales} iguales, {r.chunks_borrados} borrados."
     )
+    if voyage:
+        print(
+            f"Embebidos: {r.embebidos} (estimado {r.tokens_estimados:,} tokens; "
+            f"Voyage reportó {voyage.tokens_usados:,})."
+        )
+    if r.sin_vector:
+        print(f"Pendientes de embeber: {r.sin_vector} (se embeben con `make ingest`).")
     print(
         f"Aristas: {r.aristas_internas} internas, {r.aristas_externas} externas, "
         f"{r.aristas_descartadas} descartadas (destino inexistente)."

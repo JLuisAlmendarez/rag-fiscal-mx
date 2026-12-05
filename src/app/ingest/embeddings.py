@@ -1,39 +1,56 @@
 """Textos a vectores con Voyage, en lotes que respetan los límites de la API."""
 
-from collections.abc import Sequence
+import math
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 import voyageai
 
-from app.ingest.chunks import estimar_tokens
+# Medido en la primera ingesta: 2,560,373 caracteres = 688,110 tokens de Voyage (3.72).
+# Se redondea hacia abajo para que la estimación sobre (y no sub) estime el gasto.
+# Es distinto de chunks.CARACTERES_POR_TOKEN (4.2): ese decide dónde partir los
+# artículos y cambiarlo movería todos los hashes.
+CARACTERES_POR_TOKEN_VOYAGE = 3.5
 
-# Límites de voyage-4-large por petición: 1,000 textos y 120K tokens. Nuestra estimación
-# de tokens (caracteres / 4.2) es aproximada, así que el lote se corta con holgura.
+# Límites de voyage-4-large por petición: 1,000 textos y 120K tokens.
 MAX_TEXTOS_POR_LOTE = 1000
-MAX_TOKENS_POR_LOTE = 80_000
+MAX_TOKENS_POR_LOTE = 100_000
+
+
+def tokens_voyage(texto: str) -> int:
+    """Estimación (holgada) de lo que Voyage va a cobrar por `texto`."""
+    return math.ceil(len(texto) / CARACTERES_POR_TOKEN_VOYAGE)
 
 
 class Embedder(Protocol):
-    """Lo único que la carga necesita: documentos in, vectores out (mismo orden)."""
+    """Un lote de documentos in, sus vectores out (mismo orden).
+
+    Quien llama parte los lotes; el embedder dice hasta cuántos tokens acepta cada uno,
+    porque el límite depende del modelo (voyage-4-large: 120K; voyage-4-lite: 1M).
+    """
+
+    @property
+    def max_tokens_por_lote(self) -> int: ...
 
     def embeber_documentos(self, textos: Sequence[str]) -> list[list[float]]: ...
 
 
-def lotes(
-    textos: Sequence[str],
+def lotes[T](
+    elementos: Sequence[T],
+    texto: Callable[[T], str],
     max_tokens: int = MAX_TOKENS_POR_LOTE,
     max_textos: int = MAX_TEXTOS_POR_LOTE,
-) -> list[list[str]]:
-    """Agrupa textos en orden sin pasar de `max_tokens` ni de `max_textos` por lote."""
-    resultado: list[list[str]] = []
-    actual: list[str] = []
+) -> list[list[T]]:
+    """Agrupa en orden sin pasar de `max_tokens` ni de `max_textos` por lote."""
+    resultado: list[list[T]] = []
+    actual: list[T] = []
     tokens = 0
-    for texto in textos:
-        t = estimar_tokens(texto)
+    for elemento in elementos:
+        t = tokens_voyage(texto(elemento))
         if actual and (tokens + t > max_tokens or len(actual) == max_textos):
             resultado.append(actual)
             actual, tokens = [], 0
-        actual.append(texto)
+        actual.append(elemento)
         tokens += t
     if actual:
         resultado.append(actual)
@@ -46,17 +63,18 @@ class VoyageEmbedder:
         self._cliente = voyageai.Client(api_key=api_key, max_retries=3)  # pyright: ignore[reportPrivateImportUsage]
         self._modelo = modelo
         self._dimension = dimension
-        self.tokens_usados = 0
+        self.tokens_usados = 0  # lo que reportó Voyage: el número real, no la estimación
+
+    @property
+    def max_tokens_por_lote(self) -> int:
+        return MAX_TOKENS_POR_LOTE
 
     def embeber_documentos(self, textos: Sequence[str]) -> list[list[float]]:
-        vectores: list[list[float]] = []
-        for lote in lotes(textos):
-            r = self._cliente.embed(
-                lote,
-                model=self._modelo,
-                input_type="document",  # en la consulta será "query": Voyage los distingue
-                output_dimension=self._dimension,
-            )
-            vectores.extend([float(x) for x in v] for v in r.embeddings)
-            self.tokens_usados += r.total_tokens
-        return vectores
+        r = self._cliente.embed(
+            list(textos),
+            model=self._modelo,
+            input_type="document",  # en la consulta será "query": Voyage los distingue
+            output_dimension=self._dimension,
+        )
+        self.tokens_usados += r.total_tokens
+        return [[float(x) for x in v] for v in r.embeddings]

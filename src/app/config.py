@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     voyage_model: str = "voyage-4-large"
     voyage_rerank_model: str = "rerank-3"
     embedding_dim: int = 1024
+    # Máximo de tokens que una corrida de la ingesta puede mandar a Voyage (estimado).
+    # Una ingesta completa son ~690K; el tope frena un error que embeba de más.
+    embedding_tope_tokens: int = 2_000_000
     rerank_candidates: int = 30  # candidatos de la búsqueda híbrida que entran al reranker
     rerank_top_k: int = 5  # los que recibe el agente
 

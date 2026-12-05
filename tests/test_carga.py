@@ -7,7 +7,7 @@ from typing import LiteralString
 import psycopg
 import pytest
 
-from app.ingest.carga import cargar
+from app.ingest.carga import TopeExcedidoError, cargar
 from app.ingest.chunks import partir_articulo
 from app.ingest.estructura import Articulo
 from app.ingest.referencias import extraer_referencias
@@ -21,8 +21,9 @@ type Conexion = psycopg.Connection[tuple[object, ...]]
 class EmbedderFalso:
     """Vectores deterministas; cuenta cuántos textos le pidieron (lo que cobraría Voyage)."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_tokens_por_lote: int = 100_000) -> None:
         self.textos: list[str] = []
+        self.max_tokens_por_lote = max_tokens_por_lote
 
     def embeber_documentos(self, textos: Sequence[str]) -> list[list[float]]:
         self.textos.extend(textos)
@@ -135,3 +136,48 @@ def test_reembeber_todo(conn: Conexion) -> None:
     docs = [_doc("LISR", LISR, derogados=["15"])]
     cargar(conn, docs, EmbedderFalso())
     assert cargar(conn, docs, EmbedderFalso(), reembeber=True).embebidos == 2
+
+
+class EmbedderQueFalla(EmbedderFalso):
+    """Contesta `bien` lotes y luego truena, como un RateLimitError a media ingesta."""
+
+    def __init__(self, bien: int) -> None:
+        super().__init__(max_tokens_por_lote=1)  # un chunk por lote: 3 lotes
+        self.bien = bien
+
+    def embeber_documentos(self, textos: Sequence[str]) -> list[list[float]]:
+        if self.bien == 0:
+            raise RuntimeError("Voyage se cayó")
+        self.bien -= 1
+        return super().embeber_documentos(textos)
+
+
+def test_si_voyage_falla_a_medias_lo_pagado_no_se_pierde(conn: Conexion) -> None:
+    docs = [_doc("LISR", LISR, derogados=["15"]), _doc("RLISR", RLISR)]
+    with pytest.raises(RuntimeError):  # el primer lote llega, el segundo truena
+        cargar(conn, docs, EmbedderQueFalla(bien=1))
+    assert _uno(conn, "SELECT count(*) FROM chunks WHERE embedding IS NOT NULL") == 1
+    assert _uno(conn, "SELECT count(*) FROM referencias") == 3  # la sincronización sí quedó
+
+    emb = EmbedderFalso()
+    r = cargar(conn, docs, emb)
+    assert (r.embebidos, len(emb.textos), r.sin_vector) == (2, 2, 0)  # solo lo que faltaba
+
+
+def test_el_tope_frena_antes_de_llamar_a_voyage(conn: Conexion) -> None:
+    emb = EmbedderFalso()
+    with pytest.raises(TopeExcedidoError) as e:
+        cargar(conn, [_doc("LISR", LISR)], emb, tope_tokens=10)
+    assert e.value.estimados > 10
+    assert emb.textos == []  # no se gastó nada
+    assert _uno(conn, "SELECT count(*) FROM chunks") == 3  # pero los chunks sí se cargaron
+
+
+def test_sin_embedder_reporta_pendientes(conn: Conexion) -> None:
+    r = cargar(conn, [_doc("LISR", LISR, derogados=["15"])], None)
+    assert (r.embebidos, r.sin_vector) == (0, 2)
+
+
+def test_exige_autocommit(url_migrada: str) -> None:
+    with psycopg.connect(url_migrada) as c, pytest.raises(ValueError, match="autocommit"):
+        cargar(c, [], None)

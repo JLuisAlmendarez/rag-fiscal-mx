@@ -25,6 +25,11 @@ _FRACCION = re.compile(r"^[IVXLC]+\.-?(?:\s|$)")
 _OMISION = "[…]"
 
 
+def texto_para_embedding(encabezado: str, texto: str) -> str:
+    """Lo que se convierte en vector. La carga lo rearma desde las columnas de la base."""
+    return f"{encabezado}\n\n{texto}"
+
+
 def estimar_tokens(texto: str) -> int:
     return math.ceil(len(texto) / CARACTERES_POR_TOKEN)
 
@@ -48,7 +53,7 @@ class Chunk:
     @property
     def para_embedding(self) -> str:
         """El texto que se convierte en vector: encabezado + texto."""
-        return f"{self.encabezado}\n\n{self.texto}"
+        return texto_para_embedding(self.encabezado, self.texto)
 
     @property
     def hash(self) -> str:
