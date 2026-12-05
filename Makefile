@@ -2,7 +2,7 @@
 # Cada objetivo documentado lleva un comentario `##` que aparece en `make help`.
 
 .DEFAULT_GOAL := help
-.PHONY: help install env up down restart ps logs migrate db \
+.PHONY: help install env up down restart ps logs migrate db ingest \
         lint format typecheck test test-int check clean
 
 COMPOSE := docker compose
@@ -34,6 +34,9 @@ logs: ## Sigue los logs; uno solo con: make logs s=langfuse-web
 
 migrate: ## Aplica las migraciones pendientes a la base de la app
 	uv run python -m app.migrate
+
+ingest: ## Ingesta los PDFs y embebe lo nuevo (ARGS="--sin-embeddings", "--solo LISR"...)
+	uv run python -m app.ingest $(ARGS)
 
 db: ## Abre psql dentro del Postgres de la app
 	$(COMPOSE) exec db psql -U rag -d rag
