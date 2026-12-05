@@ -1,7 +1,8 @@
-"""La migración 001 corre contra un Postgres + pgvector real (testcontainers)."""
+"""Las migraciones corren contra un Postgres + pgvector real (testcontainers)."""
 
 import os
 from collections.abc import Iterator
+from typing import LiteralString
 
 import psycopg
 import pytest
@@ -80,3 +81,65 @@ def test_referencia(conn: psycopg.Connection[tuple[object, ...]]) -> None:
         "WHERE destino_ordenamiento = 'LISR' AND destino_articulo = '27'"
     ).fetchone()
     assert fila == ("37",)
+
+
+# --- 002: derogados y normas externas ----------------------------------------------
+
+Conexion = psycopg.Connection[tuple[object, ...]]
+
+
+def test_chunk_derogado_y_partes(conn: Conexion) -> None:
+    conn.execute(
+        """INSERT INTO chunks (ordenamiento, nivel, articulo, encabezado, texto, hash, derogado)
+           VALUES ('CFF', 'ley', '15-A', 'CFF › Artículo 15-A', 'Se deroga.', 'h3', true)"""
+    )
+    fila = conn.execute(
+        "SELECT derogado, parte, total_partes FROM chunks WHERE articulo = '15-A'"
+    ).fetchone()
+    assert fila == (True, 0, 1)  # por omisión: un artículo en un solo chunk
+
+
+def test_parte_no_puede_pasar_del_total(conn: Conexion) -> None:
+    with pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute(
+            """INSERT INTO chunks (ordenamiento, nivel, articulo, parte, total_partes,
+                                   encabezado, texto, hash)
+               VALUES ('LISR', 'ley', '27', 3, 3, 'x', 'x', 'h4')"""
+        )
+
+
+def test_norma_externa_como_destino(conn: Conexion) -> None:
+    conn.execute(
+        """INSERT INTO ordenamientos (clave, nombre, nivel)
+           VALUES ('Ley Federal de Derechos', 'Ley Federal de Derechos', 'externa')"""
+    )
+    conn.execute(
+        """INSERT INTO referencias (origen_ordenamiento, origen_articulo,
+                                    destino_ordenamiento, destino_articulo, frase)
+           VALUES ('LISR', '9', 'Ley Federal de Derechos', '2',
+                   'artículo 2 de la Ley Federal de Derechos')"""
+    )
+    fila = conn.execute(
+        """SELECT o.nivel FROM referencias r
+           JOIN ordenamientos o ON o.clave = r.destino_ordenamiento
+           WHERE r.origen_ordenamiento = 'LISR' AND r.origen_articulo = '9'"""
+    ).fetchone()
+    assert fila == ("externa",)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # una externa no reglamenta a nadie
+        """INSERT INTO ordenamientos (clave, nombre, nivel, reglamenta_a)
+           VALUES ('X1', 'X', 'externa', 'CFF')""",
+        # una ley del corpus sí necesita su fecha de publicación
+        "INSERT INTO ordenamientos (clave, nombre, nivel) VALUES ('X2', 'X', 'ley')",
+        # una externa no tiene texto en el corpus
+        """INSERT INTO chunks (ordenamiento, nivel, articulo, encabezado, texto, hash)
+           VALUES ('Ley Federal de Derechos', 'externa', '2', 'x', 'x', 'h5')""",
+    ],
+)
+def test_restricciones_de_externas(conn: Conexion, sql: LiteralString) -> None:
+    with pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute(sql)
