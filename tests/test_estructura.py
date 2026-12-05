@@ -1,5 +1,7 @@
 """Tests de unir_paginas y extraer_articulos con casos reales del corpus."""
 
+from datetime import date
+
 from app.ingest.estructura import Articulo, extraer_articulos, unir_paginas
 
 # --- unir_paginas ---------------------------------------------------------------------
@@ -213,3 +215,32 @@ def test_detecta_articulos_derogados() -> None:
 
 def test_sin_articulo_1_no_hay_articulos() -> None:
     assert extraer_articulos("DECRETO\n\nARTÍCULO SÉPTIMO. Se expide la Ley") == []
+
+
+def test_quita_las_notas_de_cada_articulo_y_guarda_su_fecha() -> None:
+    texto = (
+        "Artículo 1o.- Están obligadas al pago del impuesto.\n"
+        "Párrafo reformado DOF 30-12-1980\n\n"
+        "El impuesto se calculará aplicando la tasa del 16%.\n"
+        "Párrafo reformado DOF 31-12-1982, 07-12-2009\n\n"
+        "Artículo 2o.- Sin reformas."
+    )
+    primero, segundo = extraer_articulos(texto)
+    assert primero.texto == (
+        "Artículo 1o.- Están obligadas al pago del impuesto.\n\n"
+        "El impuesto se calculará aplicando la tasa del 16%."
+    )
+    assert primero.ultima_reforma == date(2009, 12, 7)
+    assert segundo.ultima_reforma is None
+
+
+def test_nota_pegada_a_un_encabezado_no_entra_al_nombre() -> None:
+    # LISR: "Capítulo adicionado DOF …" justo debajo del nombre del capítulo.
+    texto = (
+        "CAPÍTULO XII\nRÉGIMEN SIMPLIFICADO DE CONFIANZA DE PERSONAS MORALES\n"
+        "Capítulo adicionado DOF 12-11-2021\n\n"
+        "Artículo 1. Texto."
+    )
+    assert extraer_articulos(texto)[0].capitulo == (
+        "CAPÍTULO XII — RÉGIMEN SIMPLIFICADO DE CONFIANZA DE PERSONAS MORALES"
+    )

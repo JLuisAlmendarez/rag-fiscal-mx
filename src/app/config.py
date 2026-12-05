@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     rerank_candidates: int = 30  # candidatos de la búsqueda híbrida que entran al reranker
     rerank_top_k: int = 5  # los que recibe el agente
 
+    # Chunking: un artículo que pasa de este tamaño se parte (ver app/ingest/chunks.py)
+    chunk_max_tokens: int = 1000
+
     # Observabilidad
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None

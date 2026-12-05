@@ -2,8 +2,10 @@
 
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from app.ingest.articulos import normalizar_articulo
+from app.ingest.notas import separar_notas
 
 # --- Unir páginas ---------------------------------------------------------------------
 
@@ -96,8 +98,9 @@ class Articulo:
     titulo: str | None  # "TÍTULO II — De las Personas Morales"
     capitulo: str | None
     seccion: str | None
-    texto: str  # desde "Artículo …" hasta antes del siguiente artículo o encabezado
+    texto: str  # desde "Artículo …" hasta antes del siguiente artículo o encabezado, sin notas
     derogado: bool
+    ultima_reforma: date | None  # la fecha más reciente de sus notas de reforma
 
     @property
     def id(self) -> str:
@@ -109,8 +112,42 @@ def _nivel(linea: str) -> str:
     return linea.split(maxsplit=1)[0].lower().translate(str.maketrans("íó", "io"))
 
 
+def _leer_encabezado(lineas: list[str], i: int) -> tuple[str, int]:
+    """Lee el encabezado de la línea i y su nombre; regresa (etiqueta, siguiente línea)."""
+    nombre: list[str] = []
+    j = i + 1
+    while j < len(lineas) and lineas[j] != "" and not _INICIO_ARTICULO.match(lineas[j]):
+        nombre.append(lineas[j].strip())
+        j += 1
+    nombre_limpio, _ = separar_notas("\n".join(nombre))
+    nombre = [x for x in nombre_limpio.split("\n") if x]
+    return lineas[i].strip() + (" — " + " ".join(nombre) if nombre else ""), j
+
+
+def _armar_articulo(
+    renglones: list[str], id_original: str, ubicacion: dict[str, str | None]
+) -> Articulo:
+    """Quita las notas del artículo y detecta si está derogado."""
+    cuerpo, fechas = separar_notas("\n".join(renglones).strip())
+    con_texto = [x for x in cuerpo.split("\n") if x.strip()]
+    resto = _INICIO_ARTICULO.sub("", con_texto[0], count=1).strip()
+    return Articulo(
+        id_original=id_original,
+        titulo=ubicacion["titulo"],
+        capitulo=ubicacion["capitulo"],
+        seccion=ubicacion["seccion"],
+        texto=cuerpo,
+        derogado=len(con_texto) == 1 and bool(_DEROGADO.match(resto)),
+        ultima_reforma=max(fechas) if fechas else None,
+    )
+
+
 def extraer_articulos(texto: str) -> list[Articulo]:
-    """Parte el texto de una norma (ya unido y sin notas) en artículos.
+    """Parte el texto de una norma (ya unido con `unir_paginas`) en artículos.
+
+    Las notas de reforma pueden venir en el texto: se quitan de CADA artículo con
+    `separar_notas`, y la fecha más reciente queda en `ultima_reforma` (decisión 5).
+    También se quitan del nombre de los encabezados ("Capítulo adicionado DOF …").
 
     Reglas:
     1. Un artículo empieza en una línea "Artículo <id>." o "Artículo <id>.-".
@@ -129,45 +166,25 @@ def extraer_articulos(texto: str) -> list[Articulo]:
     lineas = texto.split("\n")
     articulos: list[Articulo] = []
     ubicacion: dict[str, str | None] = {"titulo": None, "capitulo": None, "seccion": None}
-    actual: list[str] = []
+    actual: list[str] = []  # renglones del artículo en curso
     id_actual = ""
-    contexto_actual: dict[str, str | None] = dict(ubicacion)
-    empezo = False
+    ubicacion_actual = dict(ubicacion)
 
     def cerrar() -> None:
-        if not actual:
-            return
-        cuerpo = "\n".join(actual).strip()
-        resto = _INICIO_ARTICULO.sub("", actual[0], count=1).strip()
-        derogado = len([x for x in actual if x.strip()]) == 1 and bool(_DEROGADO.match(resto))
-        articulos.append(
-            Articulo(
-                id_original=id_actual,
-                titulo=contexto_actual["titulo"],
-                capitulo=contexto_actual["capitulo"],
-                seccion=contexto_actual["seccion"],
-                texto=cuerpo,
-                derogado=derogado,
-            )
-        )
-        actual.clear()
+        if actual:
+            articulos.append(_armar_articulo(actual, id_actual, ubicacion_actual))
+            actual.clear()
 
     i = 0
     while i < len(lineas):
         linea = lineas[i]
-
+        empezo = bool(articulos) or bool(actual)
         if empezo and _FIN_DEL_CUERPO.match(linea):
             break
 
-        previa_vacia = i == 0 or lineas[i - 1] == ""
-        if previa_vacia and _ENCABEZADO.match(linea):
+        if (i == 0 or lineas[i - 1] == "") and _ENCABEZADO.match(linea):
             cerrar()
-            nombre: list[str] = []
-            j = i + 1
-            while j < len(lineas) and lineas[j] != "" and not _INICIO_ARTICULO.match(lineas[j]):
-                nombre.append(lineas[j].strip())
-                j += 1
-            etiqueta = linea.strip() + (" — " + " ".join(nombre) if nombre else "")
+            etiqueta, i = _leer_encabezado(lineas, i)
             nivel = _nivel(linea)
             if nivel == "titulo":
                 ubicacion.update(titulo=etiqueta, capitulo=None, seccion=None)
@@ -175,17 +192,15 @@ def extraer_articulos(texto: str) -> list[Articulo]:
                 ubicacion.update(capitulo=etiqueta, seccion=None)
             else:
                 ubicacion["seccion"] = etiqueta
-            i = j
             continue
 
         m = _INICIO_ARTICULO.match(linea)
         if m and (empezo or re.fullmatch(r"1o?", m["id"])):
             cerrar()
-            empezo = True
             id_actual = m["id"]
-            contexto_actual = dict(ubicacion)
+            ubicacion_actual = dict(ubicacion)
             actual.append(linea)
-        elif empezo and actual:
+        elif actual:
             actual.append(linea)
         i += 1
 
