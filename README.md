@@ -56,7 +56,7 @@ migrations/     SQL numerado (yoyo), con rollback: 001_init = ordenamientos, chu
 data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml (tarifas y fórmulas)
 src/app/        config, migrate, ingest/, llm/, tools/  (graph.py y api.py llegan en la fase 3)
 src/ui/         Chainlit (fase 4)
-src/evals/      golden set y DeepEval (fase 3)
+src/evals/      golden set verificable (fase 2), comparaciones y DeepEval (fase 3)
 tests/          unit e integración
 ```
 

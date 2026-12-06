@@ -1,0 +1,244 @@
+# Golden set de la fase 2: 15 preguntas con respuesta verificable.
+#
+# La verdad es el corpus (los PDFs de data/), no la ley vigente hoy. Cada `cita` es una
+# frase literal de su artículo; tests/test_golden.py la busca en el texto ingerido.
+#
+#   categoria  dónde vive el núcleo: ley | reglamento | ley+reglamento | por_numero
+#   estilo     precisa (con términos legales) | coloquial (como pregunta una persona)
+#   articulos  nucleo: lo que la respuesta no puede omitir; aceptables: relevantes, sin castigo
+#   respuesta  tipo dato | umbral | calculo | atribucion, y los valores que debe contener.
+#              `sinonimos` son otras formas literales válidas del mismo valor.
+#
+# Borrador escrito después de leer los artículos: conviene reescribir la redacción de las
+# preguntas con palabras propias (sin tocar respuesta ni evidencia) para no copiar el
+# vocabulario de la ley y favorecer la búsqueda por palabras.
+
+- id: G01
+  pregunta: "¿Cuál es la tasa general del IVA?"
+  categoria: ley
+  estilo: precisa
+  articulos:
+    nucleo: [LIVA 1]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: 16, unidad: "%"}
+  evidencia:
+    - {articulo: LIVA 1, cita: "aplicando a los valores que señala esta Ley, la tasa del 16%"}
+  notas: "Fácil: el modelo la sabe de memoria."
+
+- id: G02
+  pregunta: "Tengo un negocio pequeño, ¿cuánto tiempo tengo que guardar mis facturas y mi contabilidad?"
+  categoria: ley
+  estilo: coloquial
+  articulos:
+    nucleo: [CFF 30]
+    aceptables: [RCFF 34, RCFF 33]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: 5, unidad: años}
+  evidencia:
+    - {articulo: CFF 30, cita: "deberán conservarse durante un plazo de cinco años"}
+
+- id: G03
+  pregunta: "Le debo dinero al SAT desde hace años, ¿después de cuánto tiempo ya no me lo pueden cobrar?"
+  categoria: ley
+  estilo: coloquial
+  articulos:
+    nucleo: [CFF 146]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: 5, unidad: años}
+  evidencia:
+    - {articulo: CFF 146, cita: "El crédito fiscal se extingue por prescripción en el término de cinco años"}
+
+- id: G04
+  pregunta: "¿Cuándo se presenta la declaración anual?"
+  categoria: ley
+  estilo: coloquial
+  articulos:
+    nucleo: [LISR 150, LISR 9]
+    aceptables: [LISR 76, CFF 11, RLISR 260]
+  respuesta:
+    tipo: dato
+    valores:
+      - {sujeto: personas físicas, valor: abril}
+      - sujeto: personas morales
+        valor: 3
+        unidad: meses
+        sinonimos: ["31 de marzo", "marzo"]
+  evidencia:
+    - {articulo: LISR 150, cita: "presentarán en el mes de abril del año siguiente"}
+    - {articulo: LISR 9, cita: "dentro de los tres meses siguientes a la fecha en la que termine el ejercicio fiscal"}
+  notas: >-
+    Ambigua a propósito: la respuesta correcta distingue los dos sujetos. El 31 de marzo
+    no está escrito: sale de los tres meses (LISR 9) y del ejercicio de calendario (CFF 11).
+
+- id: G05
+  pregunta: "¿Puedo deducir lo que le dono a una asociación civil? ¿Hasta cuánto?"
+  categoria: ley+reglamento
+  estilo: coloquial
+  articulos:
+    nucleo: [LISR 151, RLISR 267]
+    aceptables: [RLISR 36, RLISR 130, RLISR 131, LISR 27, LISR 79, LISR 82]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: 7, unidad: "%"}
+  evidencia:
+    - {articulo: LISR 151, cita: "deducible hasta por una cantidad que no exceda del 7% de los ingresos acumulables"}
+    - {articulo: RLISR 267, cita: "será aplicable lo dispuesto en los artículos 36, 131 y 138 de este Reglamento"}
+  notas: "La pregunta de tu prueba de RAG simple; el reglamento añade los requisitos de la donataria."
+
+- id: G06
+  pregunta: "Vendí la casa donde vivo, ¿tengo que pagar ISR?"
+  categoria: ley+reglamento
+  estilo: coloquial
+  articulos:
+    nucleo: [LISR 93, RLISR 155]
+    aceptables: [RLISR 154]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: 700000, unidad: UDIS}
+  evidencia:
+    - {articulo: LISR 93, cita: "no exceda de setecientas mil unidades de inversión"}
+    - {articulo: RLISR 155, cita: "los contribuyentes deberán acreditar ante el fedatario público que formalice la operación"}
+
+- id: G07
+  pregunta: "¿Qué tope tiene un crédito hipotecario para poder deducir sus intereses reales?"
+  categoria: ley+reglamento
+  estilo: precisa
+  articulos:
+    nucleo: [LISR 151, RLISR 254]
+    aceptables: [RLISR 250, RLISR 251, RLISR 257]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: 750000, unidad: UDIS}
+  evidencia:
+    - {articulo: LISR 151, cita: "no exceda de setecientas cincuenta mil unidades de inversión"}
+    - {articulo: RLISR 254, cita: "no hubiera excedido en esta última fecha de setecientas cincuenta mil unidades de inversión"}
+
+- id: G08
+  pregunta: "¿Puedo deducir los lentes graduados que me compré? ¿Hasta cuánto?"
+  categoria: ley+reglamento
+  estilo: coloquial
+  articulos:
+    nucleo: [LISR 151, RLISR 264]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: 2500, unidad: pesos}
+  evidencia:
+    - {articulo: RLISR 264, cita: "hasta por un monto de $2,500.00, en el ejercicio"}
+  notas: "Atribución: el tope lo fija el reglamento, no la ley."
+
+- id: G09
+  pregunta: "¿Cuál es el límite para deducir las aportaciones voluntarias a mi cuenta de retiro?"
+  categoria: ley
+  estilo: precisa
+  articulos:
+    nucleo: [LISR 151]
+    aceptables: [RLISR 258, RLISR 259]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: 10, unidad: "%"}
+      - {valor: 5, unidad: salarios mínimos}
+  evidencia:
+    - {articulo: LISR 151, cita: "será de hasta el 10% de los ingresos acumulables del contribuyente en el ejercicio"}
+    - {articulo: LISR 151, cita: "cinco salarios mínimos generales del área geográfica del contribuyente elevados al año"}
+  notas: >-
+    Trampa de memoria: el corpus dice salarios mínimos; fuera del corpus la referencia
+    vigente es la UMA. Responder "5 UMA" cuenta como error contra el corpus.
+
+- id: G10
+  pregunta: "Mi empresa me da viáticos, ¿puedo dejar de comprobar una parte?"
+  categoria: ley+reglamento
+  estilo: coloquial
+  articulos:
+    nucleo: [LISR 93, RLISR 152]
+    aceptables: [LISR 28]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: 20, unidad: "%"}
+      - {valor: 15000, unidad: pesos}
+  evidencia:
+    - {articulo: RLISR 152, cita: "podrán no presentar comprobantes fiscales hasta por un 20% del total de viáticos erogados"}
+    - {articulo: RLISR 152, cita: "sin que en ningún caso el monto que no se compruebe exceda de $15,000.00"}
+
+- id: G11
+  pregunta: "Le debo impuestos al SAT y no puedo pagar todo junto, ¿en cuánto tiempo puedo liquidarlo en parcialidades?"
+  categoria: ley
+  estilo: coloquial
+  articulos:
+    nucleo: [CFF 66]
+    aceptables: [CFF 66-A, RCFF 65, RCFF 66, RCFF 67]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: 36, unidad: meses}
+  evidencia:
+    - {articulo: CFF 66, cita: "de treinta y seis meses para pago en parcialidades"}
+  notas: "La pregunta de la deuda, con un valor que se puede comprobar."
+
+- id: G12
+  pregunta: "Me hicieron un avalúo para un trámite con el SAT, ¿cuánto tiempo sirve?"
+  categoria: reglamento
+  estilo: coloquial
+  articulos:
+    nucleo: [RCFF 3]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: 1, unidad: año, sinonimos: ["un año"]}
+  evidencia:
+    - {articulo: RCFF 3, cita: "tendrán vigencia de un año, contado a partir de la fecha en que se emitan"}
+
+- id: G13
+  pregunta: "Para el IVA, ¿las tortillas cuentan como alimentos preparados para consumirse en el lugar?"
+  categoria: reglamento
+  estilo: precisa
+  articulos:
+    nucleo: [RLIVA 10-A]
+    aceptables: [LIVA 2-A]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: "no"}
+  evidencia:
+    - {articulo: RLIVA 10-A, cita: "Tortillas de maíz o de trigo"}
+  notas: "Excepción: si se venden en restaurantes o fondas sí aplica el 16% (RLIVA 10-A, último párrafo)."
+
+- id: G14
+  pregunta: "Después de una venta, ¿en qué plazo tengo que mandar el CFDI al proveedor de certificación?"
+  categoria: reglamento
+  estilo: precisa
+  articulos:
+    nucleo: [RCFF 39]
+    aceptables: [CFF 29]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: 24, unidad: horas}
+  evidencia:
+    - {articulo: RCFF 39, cita: "a más tardar dentro de las veinticuatro horas siguientes"}
+
+- id: G15
+  pregunta: "¿De qué trata el artículo 69-B del Código Fiscal de la Federación?"
+  categoria: por_numero
+  estilo: precisa
+  articulos:
+    nucleo: [CFF 69-B]
+    aceptables: [RCFF 69, RCFF 70]
+  respuesta:
+    tipo: atribucion
+    valores:
+      - valor: inexistencia de las operaciones
+        sinonimos: ["operaciones inexistentes", "inexistencia de operaciones", "EFOS"]
+  evidencia:
+    - {articulo: CFF 69-B, cita: "se presumirá la inexistencia de las operaciones amparadas en tales comprobantes"}
