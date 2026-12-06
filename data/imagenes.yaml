@@ -11,6 +11,10 @@
 #
 # Verificación ya hecha en las tarifas: límites contiguos y cada cuota fija coincide
 # con la anterior + (límite superior - límite inferior) x porcentaje, con ±0.01 de redondeo.
+#
+# Verificadas las 7 el 2026-12-06 contra las imágenes extraídas por huella de los PDFs
+# vigentes: tarifas fila por fila (la imagen escribe "4.210.41" y "1.000.000.00" con
+# punto de miles; aquí van con coma) y fórmulas símbolo por símbolo.
 
 - id: LISR-96-tarifa-mensual
   ordenamiento: LISR
@@ -19,7 +23,7 @@
   huella: e3690023895a7fd3
   tipo: tarifa
   despues_de: "La retención se calculará aplicando a la totalidad de los ingresos obtenidos en un mes de calendario, la siguiente:"
-  verificado: false
+  verificado: true
   texto: |
     TARIFA MENSUAL
 
@@ -44,7 +48,7 @@
   huella: f761fbe62d2f3e1c
   tipo: tarifa
   despues_de: "A la cantidad que se obtenga se le aplicará la siguiente:"
-  verificado: false
+  verificado: true
   texto: |
     TARIFA ANUAL
 
@@ -69,7 +73,7 @@
   huella: 55373d6cf38afcd0
   tipo: formula
   despues_de: "persona moral residente en México, se obtendrá aplicando la siguiente fórmula:"
-  verificado: false
+  verificado: true
   texto: "MPI = (D / U) × (IC)"
 
 - id: LISR-5-formula-MPI2
@@ -79,7 +83,7 @@
   huella: 4c001a80e0de08a6
   tipo: formula
   despues_de: "pagado en un segundo nivel corporativo se determinará de conformidad con la siguiente fórmula:"
-  verificado: false
+  verificado: true
   texto: "MPI₂ = (D / U) × (D₂ / U₂) × (IC₂)"
 
 - id: LISR-5-formula-LA
@@ -89,7 +93,7 @@
   huella: 44dd0eba84d8cc78
   tipo: formula
   despues_de: "determinará aplicando la siguiente fórmula:"
-  verificado: false
+  verificado: true
   texto: "LA = [(D + MPI + MPI₂) × (T)] − ID"
 
 - id: LISR-77-formula-MRU
@@ -102,7 +106,7 @@
   # El parser debe reemplazar la línea suelta "MRU" que queda después del ancla.
   despues_de: "monto que resulte por aplicar la siguiente fórmula:"
   reemplaza_linea: "MRU"
-  verificado: false
+  verificado: true
   texto: "MRU = (D + MPI + MPI₂) − DN − AC"
 
 - id: CFF-20-Ter-formula-UDI
@@ -112,6 +116,6 @@
   huella: 918fe8a6e31b62c9
   tipo: formula
   despues_de: "El valor de la unidad de inversión se calculará conforme a la siguiente fórmula:"
-  verificado: false
+  verificado: true
   # En la imagen es una raíz n-ésima: UDI(d,m) = UDI(d−1,m) * ⁿ√(INPCq / INPCq−1)
   texto: "UDI(d,m) = UDI(d−1,m) × (INPC(q) / INPC(q−1))^(1/n)"
