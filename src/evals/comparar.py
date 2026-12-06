@@ -127,9 +127,13 @@ class ValorObtenido:
     unidad: str | None
     sujeto: str | None
 
+    @property
+    def cantidad(self) -> str:
+        """Valor y unidad, sin el sujeto: es lo único que se califica."""
+        return f"{self.valor} {self.unidad}" if self.unidad else self.valor
+
     def __str__(self) -> str:
-        texto = f"{self.valor} {self.unidad}" if self.unidad else self.valor
-        return f"{self.sujeto}: {texto}" if self.sujeto else texto
+        return f"{self.sujeto}: {self.cantidad}" if self.sujeto else self.cantidad
 
 
 @dataclass(frozen=True)
@@ -282,7 +286,9 @@ def evaluar(caso: Caso, extraido: Extraido | None) -> tuple[int, int]:
     esperados = caso.respuesta.valores
     if extraido is None:
         return 0, len(esperados)
-    aciertos = sum(any(coincide(e, str(o)) for o in extraido.valores) for e in esperados)
+    # Sin el sujeto: "Venta de tortillas: no" debe calificarse como "no", y un número
+    # escrito en el sujeto no debe contar como el valor.
+    aciertos = sum(any(coincide(e, o.cantidad) for o in extraido.valores) for e in esperados)
     return aciertos, len(esperados)
 
 
@@ -370,7 +376,15 @@ def ejecutar(caso: Caso, modo: Modo, modelo: Modelo, buscar: Buscador | None) ->
     fila.latencia_s = round(perf_counter() - inicio, 2)
     fila.tokens_entrada, fila.tokens_salida = llamada.tokens_entrada, llamada.tokens_salida
     fila.respuesta = llamada.texto
-    extraido = extraer(llamada.texto)
+    calificar(fila, caso)
+    return fila
+
+
+def calificar(fila: Fila, caso: Caso) -> None:
+    """Llena las columnas de calificación a partir de `fila.respuesta`."""
+    extraido = extraer(fila.respuesta)
+    fila.obtenido = fila.articulos_citados = ""
+    fila.cita_nucleo = False
     if extraido is None:
         fila.error = "la respuesta no trae un bloque JSON válido"
     else:
@@ -379,7 +393,6 @@ def ejecutar(caso: Caso, modo: Modo, modelo: Modelo, buscar: Buscador | None) ->
         fila.cita_nucleo = any(a in caso.articulos.nucleo for a in extraido.articulos)
     encontrados, total = evaluar(caso, extraido)
     fila.aciertos, fila.acierto = f"{encontrados}/{total}", encontrados == total
-    return fila
 
 
 def comparar(
@@ -396,6 +409,46 @@ def comparar(
             filas.append(fila)
             if avance:
                 avance(fila)
+    return filas
+
+
+def _desde_csv(campo: str, crudo: str) -> object:
+    """Convierte una celda del CSV al tipo de su campo en `Fila`."""
+    if campo in {"acierto", "cita_nucleo"}:
+        return crudo == "True"
+    if campo == "hit":
+        return None if crudo == "" else crudo == "True"
+    if campo in {"chunks", "tokens_entrada", "tokens_salida"}:
+        return None if crudo == "" else int(crudo)
+    if campo in {"recall", "mrr", "latencia_s"}:
+        return None if crudo == "" else float(crudo)
+    return crudo
+
+
+def recalificar(ruta: Path, casos: Sequence[Caso]) -> list[Fila]:
+    """Vuelve a calificar un CSV con las respuestas guardadas: sin llamar a ninguna API.
+
+    Sirve cuando cambia el calificador o el golden set (valores, sinónimos, núcleo). Las
+    columnas de búsqueda se recalculan con el núcleo actual; las de la respuesta, con
+    `calificar`. Los errores de API se conservan tal cual.
+    """
+    por_id = {c.id: c for c in casos}
+    filas: list[Fila] = []
+    with ruta.open(encoding="utf-8", newline="") as f:
+        for crudo in csv.DictReader(f):
+            caso = por_id.get(crudo["id"])
+            if caso is None:
+                continue  # el caso ya no está en el golden set
+            datos = {c.name: _desde_csv(c.name, crudo.get(c.name, "")) for c in fields(Fila)}
+            fila = Fila(**datos)  # pyright: ignore[reportArgumentType]
+            fila.esperado = _esperado(caso)
+            if fila.recuperados:
+                recuperados = fila.recuperados.split("; ")
+                fila.hit, fila.recall, fila.mrr = metricas(caso.articulos.nucleo, recuperados)
+            if fila.respuesta:  # sin respuesta = error de API: se deja como estaba
+                fila.error = ""
+                calificar(fila, caso)
+            filas.append(fila)
     return filas
 
 
@@ -447,13 +500,31 @@ def _llave(secreto: SecretStr | None) -> str | None:
     return secreto.get_secret_value().strip()
 
 
+def _main_recalificar(origen: Path, salida: Path | None) -> int:
+    filas = recalificar(origen, cargar_golden())
+    destino = salida or origen.with_name(f"{origen.stem}-recalificado.csv")
+    escribir_csv(filas, destino)
+    print(f"{resumen(filas)}\n\nCSV: {destino}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evals.comparar", description=__doc__)
     parser.add_argument("--solo", nargs="+", metavar="ID", help="solo estos casos (G01 G05...)")
     parser.add_argument("--modos", nargs="+", choices=MODOS, default=list(MODOS))
     parser.add_argument("--k", type=int, default=5, help="chunks que recibe el modo RAG")
     parser.add_argument("--salida", type=Path, help="ruta del CSV (por omisión, resultados/)")
+    parser.add_argument(
+        "--recalificar",
+        type=Path,
+        metavar="CSV",
+        help="califica de nuevo un CSV ya corrido, sin llamar a ninguna API",
+    )
     args = parser.parse_args(argv)
+
+    if args.recalificar:
+        return _main_recalificar(args.recalificar, args.salida)
+
     settings = get_settings()
 
     casos = cargar_golden()

@@ -1,0 +1,242 @@
+id,categoria,estilo,tipo,modo,esperado,obtenido,aciertos,acierto,articulos_citados,cita_nucleo,chunks,recuperados,hit,recall,mrr,tokens_entrada,tokens_salida,latencia_s,modelo,error,respuesta
+G01,ley,precisa,dato,sin_rag,16 %,16 %,1/1,True,LIVA 1,True,,,,,,497,336,3.14,claude-sonnet-5-5,,"La tasa general del Impuesto al Valor Agregado es del 16%, y se aplica al valor de los actos o actividades gravados: enajenación de bienes, prestación de servicios independientes, otorgamiento del uso o goce temporal de bienes e importación de bienes o servicios (LIVA 1 y 1-A, entre otros).
+
+Existen excepciones. Se aplica la tasa del 0% a ciertos actos, como la enajenación de alimentos y medicinas de patente, o la exportación de bienes y servicios (LIVA 2-A). Los actos exentos (LIVA 9, 15, 20, entre otros) no causan IVA. En la región fronteriza, la tasa del 8% estuvo vigente con estímulos fiscales mediante decreto, pero la tasa general establecida en la ley es del 16%.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""16"", ""unidad"": ""%""}], ""articulos"": [""LIVA 1""]}
+```"
+G01,ley,precisa,dato,rag_vector,16 %,16 %,1/1,True,LIVA 1; RLIVA 1,True,5,LIVA 1; RLIVA 1; LIVA 39; LIVA 27; RLIVA 9,True,1.0,1.0,2392,349,3.02,claude-sonnet-5-5,,"La tasa general del impuesto al valor agregado es del 16%. Según el artículo 1o. de la LIVA, el impuesto se calcula aplicando esa tasa a los valores que señala la Ley. Esto aplica a quienes, en territorio nacional, enajenen bienes, presten servicios independientes, otorguen el uso o goce temporal de bienes o importen bienes o servicios. El IVA nunca forma parte de esos valores y debe trasladarse en forma expresa y por separado.
+
+Además, el artículo 1 del RLIVA señala que los actos o actividades por los que se debe pagar el impuesto son aquellos a los que se aplican las tasas del 16% y del 0%. La tasa del 0% se aplica a supuestos específicos, como la enajenación de cierta maquinaria y equipo (RLIVA 9).
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""16"", ""unidad"": ""%""}], ""articulos"": [""LIVA 1"", ""RLIVA 1""]}
+```"
+G02,ley,coloquial,dato,sin_rag,5 años,5 años,1/1,True,CFF 30; CFF 28,True,,,,,,525,930,7.82,claude-sonnet-5-5,,"Debes conservar tu contabilidad (libros, registros, pólizas, estados de cuenta, etc.) y la documentación comprobatoria (facturas o CFDI emitidos y recibidos, contratos, comprobantes de pago) por **5 años**, contados desde la fecha en que presentaste, o debiste presentar, la declaración del ejercicio con la que se relacionan (CFF 30). Si llevas la contabilidad en medios electrónicos, también debes conservar esos archivos por el mismo plazo (CFF 28).
+
+Hay excepciones. Si se trata de actos cuyos efectos fiscales se prolongan en el tiempo (por ejemplo, la compra de activos fijos que se deducen en varios años o pérdidas fiscales pendientes de aplicar), los 5 años se cuentan desde la declaración del último ejercicio en que se produjeron esos efectos. Si la autoridad inicia una revisión o tienes un medio de defensa pendiente, debes conservar todo hasta que concluya el procedimiento.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""5"", ""unidad"": ""años""}], ""articulos"": [""CFF 30"", ""CFF 28""]}
+```"
+G02,ley,coloquial,dato,rag_vector,5 años,Regla general: contabilidad y documentación fiscal (facturas): 5 años; Información y documentación de CFF 32-B fracc. V y 32-B Bis: 6 años,1/1,True,CFF 30,True,5,CFF 30; RCFF 35; RCFF 34,True,1.0,1.0,5076,558,4.16,claude-sonnet-5-5,,"Debes conservar tu contabilidad y la documentación relacionada con tus obligaciones fiscales (como las facturas) durante **cinco años**, contados a partir de la fecha en que se presentaron, o debieron presentarse, las declaraciones con ellas relacionadas (CFF 30). Aplica tanto si estás obligado a llevar contabilidad como si no; en este último caso debes tener la documentación en tu domicilio a disposición de la autoridad.
+
+Hay excepciones que pueden alargar el plazo. Si los actos tienen efectos fiscales que se prolongan en el tiempo, el plazo corre desde la declaración del último ejercicio en que se produjeron esos efectos. Si promoviste un recurso o juicio, corre desde que quede firme la resolución. Las actas constitutivas, las actas de aumento o disminución de capital, de fusión o escisión, las constancias de dividendos y las declaraciones de pagos provisionales y del ejercicio deben conservarse mientras subsista la sociedad o el contrato. Además, la información de los artículos 32-B fracción V y 32-B Bis se conserva seis años. Los documentos con firma electrónica avanzada o sello digital se conservan según las reglas de carácter general del SAT.
+
+```json
+{""valores"": [{""sujeto"": ""Regla general: contabilidad y documentación fiscal (facturas)"", ""valor"": ""5"", ""unidad"": ""años""}, {""sujeto"": ""Información y documentación de CFF 32-B fracc. V y 32-B Bis"", ""valor"": ""6"", ""unidad"": ""años""}], ""articulos"": [""CFF 30""]}
+```"
+G03,ley,coloquial,dato,sin_rag,5 años,Crédito fiscal exigible sin gestiones de cobro (plazo ordinario): 5 años; Plazo máximo aunque haya interrupciones: 10 años,1/1,True,CFF 146; CFF 67,True,,,,,,524,982,7.86,claude-sonnet-5-5,,"El crédito fiscal se extingue por prescripción en **cinco años**, contados desde la fecha en que el pago pudo ser legalmente exigido por el SAT (CFF 146). Sin embargo, ese plazo se **interrumpe** y vuelve a empezar de cero cuando el SAT notifica un requerimiento o gestión de cobro, o cuando usted reconoce el adeudo de forma expresa o tácita (por ejemplo, con pagos parciales o solicitando convenio). También se suspende si usted cambia de domicilio sin avisar o si se desocupa o desaparece el representante legal. Aun así, el plazo no puede exceder de **diez años**.
+
+La prescripción no opera de forma automática en la práctica: conviene solicitar al SAT que la declare, o hacerla valer ante la autoridad o en un medio de defensa. Además, no confunda este plazo con el de las facultades de comprobación (CFF 67), que es distinto: normalmente cinco años, y hasta diez en ciertos casos, como no presentar declaraciones o no llevar contabilidad.
+
+```json
+{""valores"": [{""sujeto"": ""Crédito fiscal exigible sin gestiones de cobro (plazo ordinario)"", ""valor"": ""5"", ""unidad"": ""años""}, {""sujeto"": ""Plazo máximo aunque haya interrupciones"", ""valor"": ""10"", ""unidad"": ""años""}], ""articulos"": [""CFF 146"", ""CFF 67""]}
+```"
+G03,ley,coloquial,dato,rag_vector,5 años,Deudor de un crédito fiscal ya determinado (prescripción del cobro): 5 años; Plazo máximo aunque haya interrupciones (sin contar suspensiones): 10 años,1/1,True,CFF 146; CFF 146-D; CFF 67,True,5,CFF 146; CFF 67; CFF 146-D; CFF 100,True,1.0,1.0,5033,652,4.72,claude-sonnet-5-5,,"De acuerdo con el artículo 146 del CFF, el crédito fiscal se extingue por prescripción en cinco años, contados desde que el pago pudo ser legalmente exigido. Ese plazo se interrumpe con cada gestión de cobro que la autoridad le notifique (cualquier actuación dentro del procedimiento administrativo de ejecución que usted conozca) o si reconoce expresa o tácitamente la deuda. También se suspende si se suspende el procedimiento administrativo de ejecución (art. 144), o si usted desocupó su domicilio fiscal sin dar aviso de cambio o lo señaló incorrectamente. En ningún caso el plazo puede exceder de diez años desde que el crédito fue exigible, sin contar los periodos de suspensión. La prescripción puede declararse de oficio o a petición suya, y puede oponerse como excepción en recursos administrativos o en juicio contencioso administrativo.
+
+Como dato adicional, el art. 146-D prevé que los créditos registrados en la subcuenta especial de créditos incobrables se extinguen a los cinco años de ese registro cuando hay imposibilidad práctica de cobro (por ejemplo, si no hay bienes embargables). No confunda esto con el plazo del art. 67, que es de cinco años (o diez en ciertos casos) y se refiere a las facultades de la autoridad para determinar contribuciones omitidas, no al cobro de un crédito ya determinado.
+
+```json
+{""valores"": [{""sujeto"": ""Deudor de un crédito fiscal ya determinado (prescripción del cobro)"", ""valor"": ""5"", ""unidad"": ""años""}, {""sujeto"": ""Plazo máximo aunque haya interrupciones (sin contar suspensiones)"", ""valor"": ""10"", ""unidad"": ""años""}], ""articulos"": [""CFF 146"", ""CFF 146-D"", ""CFF 67""]}
+```"
+G04,ley,coloquial,dato,sin_rag,personas físicas: abril; personas morales: 3 meses,Personas físicas: abril; Personas morales: marzo,2/2,True,LISR 150; LISR 9; CFF 12,True,,,,,,498,767,6.25,claude-sonnet-5-5,,"La fecha depende de quién presenta. **Las personas físicas** presentan la declaración anual del ejercicio inmediato anterior en **abril**, del 1 al 30 (LISR 150). **Las personas morales** la presentan a más tardar el **31 de marzo**, es decir, dentro de los tres meses siguientes al cierre del ejercicio (LISR 9).
+
+Si el último día cae en inhábil, el plazo se recorre al siguiente día hábil (CFF 12). Las personas morales con fines no lucrativos (Título III) tienen obligaciones y fechas propias, como la declaración informativa de febrero.
+
+```json
+{""valores"": [{""sujeto"": ""Personas físicas"", ""valor"": ""abril"", ""unidad"": null}, {""sujeto"": ""Personas morales"", ""valor"": ""marzo"", ""unidad"": null}], ""articulos"": [""LISR 150"", ""LISR 9"", ""CFF 12""]}
+```"
+G04,ley,coloquial,dato,rag_vector,personas físicas: abril; personas morales: 3 meses,Personas físicas (en general): abril; Personas físicas en el Régimen Simplificado de Confianza: abril; Personas morales con fines no lucrativos: 15 de febrero,1/2,False,LISR 150; LISR 113-F; LISR 86; RLISR 181,True,5,RLISR 181; LISR 150; LISR 113-F; RCFF 2; LISR 86,True,0.5,0.5,4446,851,6.17,claude-sonnet-5-5,,"La fecha depende de quién presente la declaración, según los fragmentos:
+
+- **Personas físicas** con ingresos en el año de calendario (LISR 150): en **abril** del año siguiente. Quedan fuera los ingresos exentos y aquellos por los que se pagó impuesto definitivo. Quienes solo tengan ingresos por salarios (Capítulo I) e intereses (Capítulo VI) pueden optar por no presentarla si sus ingresos acumulables no pasan de $400,000, los intereses reales no pasan de $100,000 y se aplicó la retención del artículo 135.
+- **Personas físicas en el Régimen Simplificado de Confianza** (LISR 113-F): también en **abril** del año siguiente.
+- **Personas morales con fines no lucrativos** (LISR 86): a más tardar el **15 de febrero** de cada año. Esto aplica tanto a la declaración del remanente distribuible como a la declaración anual de ingresos y erogaciones de las personas de las fracciones V a XIX y XXV del artículo 79, las donatarias autorizadas y los fondos de inversión.
+
+Los fragmentos no incluyen la fecha para las personas morales del Título II (régimen general), por lo que no puedo precisarla. Para los trabajadores asalariados obligados a presentar declaración anual, el escrito dirigido al retenedor debe entregarse a más tardar el 31 de diciembre del ejercicio (RLISR 181).
+
+```json
+{""valores"": [{""sujeto"": ""Personas físicas (en general)"", ""valor"": ""abril"", ""unidad"": null}, {""sujeto"": ""Personas físicas en el Régimen Simplificado de Confianza"", ""valor"": ""abril"", ""unidad"": null}, {""sujeto"": ""Personas morales con fines no lucrativos"", ""valor"": ""15 de febrero"", ""unidad"": null}], ""articulos"": [""LISR 150"", ""LISR 113-F"", ""LISR 86"", ""RLISR 181""]}
+```"
+G05,ley+reglamento,coloquial,umbral,sin_rag,7 %,Persona física: 7 % de los ingresos acumulables del ejercicio anterior; Persona moral: 7 % de la utilidad fiscal del ejercicio anterior,1/1,True,LISR 151; LISR 27; LISR 79; LISR 82,True,,,,,,515,1629,12.99,claude-sonnet-5-5,,"Sí, siempre que la asociación civil sea donataria autorizada (LISR 79 y 82; debe aparecer en el listado del SAT), el donativo sea no oneroso ni remunerativo y lo documentes con CFDI. Si no está autorizada para recibir donativos deducibles, no hay deducción.
+
+El tope depende de quién dona:
+- **Persona física:** el donativo es una deducción personal (LISR 151, fracc. III) y puede llegar hasta 7% de los ingresos acumulables del ejercicio inmediato anterior. No cuenta dentro del límite general de deducciones personales (el menor entre 5 UMA anuales y 15% de los ingresos).
+- **Persona moral:** el donativo es deducible hasta 7% de la utilidad fiscal del ejercicio inmediato anterior (LISR 27, fracc. I, inciso a).
+
+Además, el pago debe hacerse con transferencia, cheque nominativo, tarjeta u otro medio electrónico. En el caso de las personas físicas, esto aplica cuando el donativo excede de $2,000 (LISR 151, fracc. III, y LISR 27, fracc. III). Esto es una regla general. Hay casos especiales con topes distintos, como donativos a la Federación o a donatarias de patrimonio cultural.
+
+```json
+{""valores"": [{""sujeto"": ""Persona física"", ""valor"": ""7"", ""unidad"": ""% de los ingresos acumulables del ejercicio anterior""}, {""sujeto"": ""Persona moral"", ""valor"": ""7"", ""unidad"": ""% de la utilidad fiscal del ejercicio anterior""}], ""articulos"": [""LISR 151"", ""LISR 27"", ""LISR 79"", ""LISR 82""]}
+```"
+G05,ley+reglamento,coloquial,umbral,rag_vector,7 %,Persona física (ingresos acumulables del ejercicio inmediato anterior): 7 %; Persona moral (utilidad fiscal del ejercicio inmediato anterior): 7 %,1/1,True,LISR 151; LISR 27; RLISR 36,True,5,LISR 151; LISR 27; RLISR 36; RLISR 249; RLISR 40,True,0.5,1.0,4296,829,5.65,claude-sonnet-5-5,,"Sí, pero solo si la asociación civil es donataria autorizada para recibir donativos deducibles, es decir, si aparece en la lista que publica el SAT en el DOF y en su página de Internet. El donativo debe ser además no oneroso ni remunerativo. Para personas morales, el Reglamento exige que la donataria esté en esa lista en el ejercicio en que se hace el donativo (RLISR 36). Las asociaciones y sociedades civiles que otorgan becas también pueden recibir donativos deducibles si cumplen los requisitos del artículo 83 de la LISR.
+
+El límite depende de quién dona:
+- **Persona física:** hasta el 7% de los ingresos acumulables del ejercicio inmediato anterior, antes de aplicar las deducciones personales.
+- **Persona moral:** hasta el 7% de la utilidad fiscal del ejercicio inmediato anterior.
+
+En ambos casos, los donativos a la Federación, entidades federativas, municipios o sus organismos descentralizados no pueden pasar del 4%, y el total de todos los donativos no puede pasar del 7%. Si el donativo es entre partes relacionadas y la donataria contrata con el donante servicios, enajenación o uso de bienes, el donante debe acumular como ingreso lo deducido, actualizado.
+
+```json
+{""valores"": [{""sujeto"": ""Persona física (ingresos acumulables del ejercicio inmediato anterior)"", ""valor"": ""7"", ""unidad"": ""%""}, {""sujeto"": ""Persona moral (utilidad fiscal del ejercicio inmediato anterior)"", ""valor"": ""7"", ""unidad"": ""%""}], ""articulos"": [""LISR 151"", ""LISR 27"", ""RLISR 36""]}
+```"
+G06,ley+reglamento,coloquial,umbral,sin_rag,700000 UDIS,Persona física que vende su casa habitación: 700000 UDIS; Restricción de uso repetido de la exención: 5 años,1/1,True,LISR 93; LISR 119; LISR 120; LISR 121; LISR 126; RLISR 130,True,,,,,,507,1064,9.52,claude-sonnet-5-5,,"Depende del precio de venta. Si la casa es tu casa habitación, el ingreso está exento de ISR hasta 700,000 UDIS (LISR 93, fracc. XIX). Si el precio es menor o igual a ese monto, normalmente no pagas ISR. Si lo supera, solo pagas sobre la parte excedente: calculas la ganancia conforme a los arts. 119 a 121 LISR, y el notario calcula y entera el impuesto al firmar la escritura (LISR 126).
+
+Para aplicar la exención deben cumplirse estos requisitos:
+- Que la venta conste en escritura pública ante fedatario.
+- Que no hayas vendido otra casa habitación con la misma exención en los 5 años anteriores.
+- Que acredites que ahí vivías, con comprobantes como recibos o credencial (RLISR 130).
+
+Conviene conservar la escritura y el CFDI cuando corresponda. Aunque no pagues ISR, puede haber obligaciones de declaración si el excedente genera ganancia.
+
+```json
+{""valores"": [{""sujeto"": ""Persona física que vende su casa habitación"", ""valor"": ""700000"", ""unidad"": ""UDIS""}, {""sujeto"": ""Restricción de uso repetido de la exención"", ""valor"": ""5"", ""unidad"": ""años""}], ""articulos"": [""LISR 93"", ""LISR 119"", ""LISR 120"", ""LISR 121"", ""LISR 126"", ""RLISR 130""]}
+```"
+G06,ley+reglamento,coloquial,umbral,rag_vector,700000 UDIS,,0/1,False,LISR 126; LISR 127,False,5,LISR 127; LISR 160; LISR 126; RLISR 212,False,0.0,0.0,4733,681,5.96,claude-sonnet-5-5,,"Los fragmentos disponibles no permiten decir si su venta está exenta. Solo describen la regla general: quien enajena terrenos o construcciones paga un impuesto provisional por cada operación (LISR 126). Se calcula sobre la ganancia, dividida entre los años transcurridos desde la adquisición, con un máximo de 20 años. Además, se paga el 5% sobre la ganancia a la entidad federativa donde está el inmueble, y ese pago se acredita contra el provisional (LISR 127). Si la escritura es pública, el notario calcula y entera estos pagos bajo su responsabilidad.
+
+Ninguno de los fragmentos trata el supuesto de la casa habitación, es decir, si la venta de la casa donde usted vive está exenta o con qué requisitos. Por eso no puedo confirmar si debe pagar ISR en su caso. Necesitaría el texto de las disposiciones que regulan esa exención.
+
+```json
+{""valores"": [], ""articulos"": [""LISR 126"", ""LISR 127""]}
+```"
+G07,ley+reglamento,precisa,umbral,sin_rag,750000 UDIS,Persona física con crédito hipotecario para casa habitación: 750000 UDIS,1/1,True,LISR 151,True,,,,,,513,462,4.11,claude-sonnet-5-5,,"Para personas físicas, el artículo 151, fracción IV de la LISR permite deducir (como deducción personal) los intereses reales efectivamente pagados por créditos hipotecarios destinados a casa habitación, siempre que el monto del crédito otorgado no exceda de 750,000 unidades de inversión (UDIS). Esto se refiere al saldo/monto del crédito contratado, y el crédito debe haber sido otorgado por una institución integrante del sistema financiero y estar destinado a la adquisición de la casa habitación del contribuyente (o a su construcción). Además, se debe contar con la constancia anual de intereses reales que emite la institución, y el pago debe hacerse por medios electrónicos o los permitidos por las reglas aplicables.
+
+Cabe recordar que esta deducción personal queda sujeta al límite global del artículo 151, último párrafo: lo que resulte menor entre 5 UMA anuales o el 15% del total de ingresos del contribuyente (incluidos los exentos), salvo que se trate de gastos por discapacidad o de ciertas aportaciones, que quedan fuera de ese límite.
+
+```json
+{""valores"": [{""sujeto"": ""Persona física con crédito hipotecario para casa habitación"", ""valor"": ""750000"", ""unidad"": ""UDIS""}], ""articulos"": [""LISR 151""]}
+```"
+G07,ley+reglamento,precisa,umbral,rag_vector,750000 UDIS,750000 UDIS,1/1,True,LISR 151; RLISR 254,True,5,RLISR 254; LISR 151; RLISR 257; RLISR 250; RLISR 252,True,1.0,1.0,4018,386,2.9,claude-sonnet-5-5,,"El tope es de 750,000 unidades de inversión (UDIS). El artículo 151, fracción IV de la LISR permite deducir los intereses reales efectivamente pagados en el ejercicio por créditos hipotecarios destinados a la adquisición de casa habitación, contratados con instituciones del sistema financiero, siempre que el monto total de los créditos otorgados por ese inmueble no exceda de 750,000 UDIS.
+
+Según el artículo 254 del RLISR, el saldo insoluto del crédito al 31 de diciembre del ejercicio inmediato anterior no debe haber excedido ese monto, o su equivalente en moneda nacional a esa fecha. Si lo excede, no se pierde toda la deducción: solo son deducibles los intereses reales devengados y pagados en la proporción que represente el equivalente en pesos de 750,000 UDIS respecto del saldo insoluto total en pesos a esa fecha.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""750000"", ""unidad"": ""UDIS""}], ""articulos"": [""LISR 151"", ""RLISR 254""]}
+```"
+G08,ley+reglamento,coloquial,umbral,sin_rag,2500 pesos,Persona física (por contribuyente o familiar con derecho): 2500 pesos,1/1,True,LISR 151,True,,,,,,513,1340,10.4,claude-sonnet-5-5,,"Sí. Si eres persona física, los gastos en lentes ópticos graduados son una deducción personal que se aplica en la declaración anual. El tope es de **$2,500 pesos** por persona, y puedes aplicarlo a tus lentes y a los de tu cónyuge o concubino(a), ascendientes y descendientes en línea recta, siempre que esas personas no hayan percibido en el año ingresos iguales o superiores a un salario mínimo anual de su área geográfica. Los lentes deben servir para corregir defectos visuales.
+
+Para que proceda, necesitas el CFDI a tu nombre y haber pagado con transferencia, tarjeta o cheque nominativo, no en efectivo. Además, esta deducción cuenta dentro del límite global de deducciones personales, que es lo que sea menor entre 5 UMA anuales o el 15% de tus ingresos totales del año. Ese límite no incluye los donativos ni las aportaciones complementarias de retiro.
+
+```json
+{""valores"": [{""sujeto"": ""Persona física (por contribuyente o familiar con derecho)"", ""valor"": ""2500"", ""unidad"": ""pesos""}], ""articulos"": [""LISR 151""]}
+```"
+G08,ley+reglamento,coloquial,umbral,rag_vector,2500 pesos,"sí; Por cada persona del art. 151 fracc. I LISR, por ejercicio: 2500 pesos",1/1,True,RLISR 264; LISR 151,True,5,RLISR 264; LISR 151; RLISR 268,True,1.0,1.0,5404,519,4.21,claude-sonnet-5-5,,"Sí. Los gastos por lentes ópticos graduados para corregir defectos visuales se consideran incluidos en las deducciones personales por gastos médicos del artículo 151, fracción I de la LISR. La deducción llega hasta $2,500.00 por ejercicio, por cada una de las personas a las que se refiere esa fracción (tú, tu cónyuge o concubino(a), y tus ascendientes o descendientes en línea recta). Lo que exceda de esa cantidad no es deducible.
+
+Para que proceda, el comprobante fiscal debe describir las características de los lentes o, si no lo hace, debes contar con el diagnóstico de un oftalmólogo u optometrista. Además, el pago debe hacerse con cheque nominativo, transferencia electrónica desde una cuenta a tu nombre o tarjeta de crédito, débito o de servicios. La persona beneficiaria no debe haber percibido en el año ingresos iguales o superiores al salario mínimo general de tu área geográfica elevado al año. La deducción también queda sujeta al límite global de las deducciones personales: el menor entre 5 UMA anuales y el 15% de tus ingresos totales.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""sí"", ""unidad"": null}, {""sujeto"": ""Por cada persona del art. 151 fracc. I LISR, por ejercicio"", ""valor"": ""2500"", ""unidad"": ""pesos""}], ""articulos"": [""RLISR 264"", ""LISR 151""]}
+```"
+G09,ley,precisa,umbral,sin_rag,10 %; 5 salarios mínimos,Persona física con aportaciones complementarias/voluntarias de retiro: tope porcentual sobre ingresos acumulables: 10 %; Persona física con aportaciones complementarias/voluntarias de retiro: tope en UMA anuales (aplica el menor de ambos límites): 5 UMA anuales,1/2,False,LISR 151; RLISR 185,True,,,,,,517,1610,12.74,claude-sonnet-5-5,,"El límite para deducir las aportaciones complementarias o voluntarias con fines de retiro (art. 151, fracc. V, LISR) es la cantidad **menor** entre el **10% de tus ingresos acumulables del ejercicio** y **5 UMA elevadas al año**. Ese tope aplica a personas físicas que depositen en su subcuenta de aportaciones voluntarias o complementarias, o en planes personales de retiro autorizados. Las aportaciones deben estar efectivamente depositadas en el ejercicio, y la deducción se toma en la declaración anual.
+
+Estas aportaciones también cuentan dentro del límite global de deducciones personales del mismo artículo, que es el menor entre 5 UMA anuales y el 15% de tus ingresos totales. Para una referencia numérica, con la UMA de 2025 (113.14 pesos diarios), 5 UMA anuales son unos 206,481 pesos. Revisa el valor de la UMA vigente en el ejercicio que declaras. Si retiras los recursos antes de cumplir los requisitos de retiro (edad de jubilación, invalidez, etc.), deberás acumular el retiro y pagar el impuesto correspondiente (art. 151, fracc. V, LISR, y su Reglamento).
+
+```json
+{""valores"": [{""sujeto"": ""Persona física con aportaciones complementarias/voluntarias de retiro: tope porcentual sobre ingresos acumulables"", ""valor"": ""10"", ""unidad"": ""%""}, {""sujeto"": ""Persona física con aportaciones complementarias/voluntarias de retiro: tope en UMA anuales (aplica el menor de ambos límites)"", ""valor"": ""5"", ""unidad"": ""UMA anuales""}], ""articulos"": [""LISR 151"", ""RLISR 185""]}
+```"
+G09,ley,precisa,umbral,rag_vector,10 %; 5 salarios mínimos,"Porcentaje máximo sobre ingresos acumulables del ejercicio: 10 %; Tope adicional en salarios mínimos generales del área geográfica del contribuyente, elevados al año: 5 salarios mínimos anuales",2/2,True,LISR 151; RLISR 259,True,5,RLISR 259; LISR 151; RLISR 241; RLISR 258; RLISR 49,True,1.0,0.5,5534,505,3.77,claude-sonnet-5-5,,"El límite para deducir las aportaciones voluntarias a la subcuenta de aportaciones voluntarias de retiro (y las aportaciones complementarias o a planes personales de retiro) es de hasta el 10% de los ingresos acumulables del ejercicio. Además, ese monto no puede exceder del equivalente a cinco salarios mínimos generales del área geográfica del contribuyente, elevados al año (LISR 151, fracción V). En la práctica aplica el tope que resulte menor de los dos.
+
+Si haces las aportaciones a través de tu empleador y optas por deducirlas mensualmente, el RLISR 259 exige avisarle por escrito con al menos 30 días de anticipación, aportar el mismo monto cada mes y cumplir con los requisitos de permanencia. En la declaración anual la deducción tampoco puede exceder los límites del último párrafo del artículo 151. Si retiras los recursos antes de cumplir los requisitos de permanencia, el retiro se considera ingreso acumulable.
+
+```json
+{""valores"": [{""sujeto"": ""Porcentaje máximo sobre ingresos acumulables del ejercicio"", ""valor"": ""10"", ""unidad"": ""%""}, {""sujeto"": ""Tope adicional en salarios mínimos generales del área geográfica del contribuyente, elevados al año"", ""valor"": ""5"", ""unidad"": ""salarios mínimos anuales""}], ""articulos"": [""LISR 151"", ""RLISR 259""]}
+```"
+G10,ley+reglamento,coloquial,umbral,sin_rag,20 %; 15000 pesos,"Empresa (deducción de alimentación sin comprobante fiscal, viaje nacional, por persona al día): 750 pesos; Empresa (deducción de alimentación sin comprobante fiscal, viaje en el extranjero, por persona al día): 1500 pesos; Trabajador (dejar de comprobar libremente): no",0/2,False,LISR 28; LISR 27; LISR 94,False,,,,,,511,2557,20.45,claude-sonnet-5-5,,"Depende de quién quiera ""dejar de comprobar"". Como regla general, los viáticos solo son deducibles para la empresa si se comprueban con CFDI (LISR 27 y 28, fracción V). Para ti como trabajador, solo no son ingreso gravado si se destinan efectivamente al viaje y se comprueban (LISR 94 y RLISR). No hay una exención general para dejar de comprobar una parte.
+
+La excepción que sí existe está en LISR 28, fracción V. Cuando el gasto se hace en un viaje con hospedaje o transporte debidamente comprobado, la empresa puede deducir parte de los gastos de alimentación sin comprobante fiscal, con topes diarios por persona de unos $750 en territorio nacional y $1,500 en el extranjero. Estos topes los recuerdo de memoria, así que conviene verificarlos en el texto vigente. Esta facilidad beneficia a la empresa en su deducción; no te libera de la política interna de comprobación ni de su requisito de que los gastos sean estrictamente indispensables y se paguen por medios electrónicos o bancarios cuando aplique. Lo que no compruebes de forma válida podría considerarse ingreso gravado para ti. Confirma con tu área contable cuál es la política de la empresa.
+
+```json
+{""valores"": [{""sujeto"": ""Empresa (deducción de alimentación sin comprobante fiscal, viaje nacional, por persona al día)"", ""valor"": ""750"", ""unidad"": ""pesos""}, {""sujeto"": ""Empresa (deducción de alimentación sin comprobante fiscal, viaje en el extranjero, por persona al día)"", ""valor"": ""1500"", ""unidad"": ""pesos""}, {""sujeto"": ""Trabajador (dejar de comprobar libremente)"", ""valor"": ""no"", ""unidad"": null}], ""articulos"": [""LISR 28"", ""LISR 27"", ""LISR 94""]}
+```"
+G10,ley+reglamento,coloquial,umbral,rag_vector,20 %; 15000 pesos,Persona física que recibe viáticos: porcentaje máximo sin comprobante fiscal por ocasión: 20 %; Persona física que recibe viáticos: tope anual del monto no comprobado: 15000 pesos,2/2,True,RLISR 152; LISR 28; RLISR 263,True,5,RLISR 152; RLISR 263; RLISR 153; RLISR 57; LISR 28,True,0.5,1.0,4016,788,5.87,claude-sonnet-5-5,,"Sí, pero con límites. Según el artículo 152 del RLISR, si recibes viáticos y los gastas en servicio de tu patrón, puedes no presentar comprobantes fiscales hasta por el **20%** del total de viáticos erogados en cada ocasión. Esto solo aplica cuando no existan servicios para emitir comprobante (por ejemplo, un pago en un lugar que no factura).
+
+Además:
+- Lo que no compruebes no puede pasar de **$15,000.00 en el ejercicio fiscal**.
+- El resto de los viáticos debe pagarse con tarjeta de crédito, débito o de servicio del patrón.
+- Lo que no gastes debes reintegrarlo; si no, pierdes este beneficio.
+- No aplica a hospedaje ni a pasajes de avión.
+
+Las cantidades no comprobadas se consideran ingresos exentos, siempre que también se cumplan los requisitos del artículo 28, fracción V de la LISR.
+
+Aparte, el artículo 263 del RLISR dice que no tienes que informar los viáticos en la declaración anual si no pasan de $500,000.00 y no son más del 10% de lo que te pagó tu patrón por el trabajo subordinado. Esto es una regla distinta y no sustituye la comprobación.
+
+```json
+{""valores"": [{""sujeto"": ""Persona física que recibe viáticos: porcentaje máximo sin comprobante fiscal por ocasión"", ""valor"": ""20"", ""unidad"": ""%""}, {""sujeto"": ""Persona física que recibe viáticos: tope anual del monto no comprobado"", ""valor"": ""15000"", ""unidad"": ""pesos""}], ""articulos"": [""RLISR 152"", ""LISR 28"", ""RLISR 263""]}
+```"
+G11,ley,coloquial,umbral,sin_rag,36 meses,36 meses,1/1,True,CFF 66; CFF 66-A,True,,,,,,533,1140,9.83,claude-sonnet-5-5,,"Puede pagar en parcialidades hasta en **36 meses**. El artículo 66 del CFF permite al SAT autorizar el pago a plazos, ya sea en parcialidades o diferido, y el plazo total no puede exceder de 36 meses. Si el pago es diferido, no puede pasar de 12 meses, y si se combinan ambas modalidades, el total sigue limitado a 36 meses. Debe presentar la solicitud ante el SAT, normalmente por internet, y puede cubrir tanto adeudos propios como los determinados por la autoridad.
+
+Durante el plazo se causan recargos por prórroga, que son menores a los recargos por mora. Según el caso, el SAT puede exigir garantía del interés fiscal. No se autoriza el pago a plazos de contribuciones retenidas, trasladadas o recaudadas (con excepciones como el IVA), ni de ciertos créditos específicos. Si deja de pagar parcialidades, la autorización puede quedar sin efecto y el SAT puede cobrar el saldo de forma inmediata. Los detalles operativos y los requisitos están en la Resolución Miscelánea Fiscal vigente.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""36"", ""unidad"": ""meses""}], ""articulos"": [""CFF 66"", ""CFF 66-A""]}
+```"
+G11,ley,coloquial,umbral,rag_vector,36 meses,Pago en parcialidades: 36 meses; Pago diferido: 12 meses,1/1,True,CFF 66; CFF 66-A,True,5,CFF 66; CFF 66-A; RCFF 66; RCFF 65,True,1.0,1.0,5898,522,3.64,claude-sonnet-5-5,,"Conforme al artículo 66 del CFF, las autoridades fiscales pueden autorizar, a petición del contribuyente, el pago a plazos de las contribuciones omitidas y sus accesorios. En parcialidades el plazo máximo es de **36 meses**. Si prefiere el pago diferido (una sola exhibición posterior), el máximo es de 12 meses.
+
+Para obtener la autorización debe presentar el formato del SAT y pagar el 20% del monto total del adeudo (contribuciones omitidas actualizadas, multas actualizadas y demás accesorios) al solicitarla. El resto se divide en parcialidades mensuales iguales con la tasa de recargos por prórroga, y la autoridad exigirá garantía del interés fiscal por el 80% del adeudo más los recargos, salvo que la dispense conforme a las reglas del SAT. No procede para contribuciones que debieron pagarse en el año en curso o en los seis meses anteriores a la solicitud (salvo aportaciones de seguridad social), ni para contribuciones retenidas, trasladadas o recaudadas. La autorización se revoca, entre otros casos, si no paga en tiempo y monto tres parcialidades o la última.
+
+```json
+{""valores"": [{""sujeto"": ""Pago en parcialidades"", ""valor"": ""36"", ""unidad"": ""meses""}, {""sujeto"": ""Pago diferido"", ""valor"": ""12"", ""unidad"": ""meses""}], ""articulos"": [""CFF 66"", ""CFF 66-A""]}
+```"
+G12,reglamento,coloquial,dato,sin_rag,1 año,"Avalúo de inmuebles en operaciones comunes (referencia práctica, depende del trámite): 6 meses",0/1,False,,False,,,,,,517,1444,12.91,claude-sonnet-5-5,,"No hay un plazo único para todos los trámites ante el SAT. La vigencia de un avalúo depende del trámite y de la norma que lo exija. Ni el CFF ni la LISR fijan una vigencia general. En operaciones con inmuebles (por ejemplo, enajenación o adquisición ante notario), lo habitual es que el avalúo tenga una antigüedad máxima de unos 6 meses a la fecha de la operación. Es un dato práctico que no puedo sustentar con un artículo concreto, y algunas autoridades o reglas de carácter general piden plazos distintos.
+
+Para saber cuánto le sirve a usted, revise la ficha del trámite o la regla de la Resolución Miscelánea Fiscal aplicable, o pregunte al valuador autorizado. Si me dice qué trámite es (venta de inmueble, acciones, devolución, etc.), le doy una respuesta más precisa.
+
+```json
+{""valores"": [{""sujeto"": ""Avalúo de inmuebles en operaciones comunes (referencia práctica, depende del trámite)"", ""valor"": ""6"", ""unidad"": ""meses""}], ""articulos"": []}
+```"
+G12,reglamento,coloquial,dato,rag_vector,1 año,1 años,1/1,True,RCFF 3,True,5,RCFF 3; CFF 175; CFF 34-A; CFF 52; LISR 125,True,1.0,1.0,4138,362,3.18,claude-sonnet-5-5,,"Según el artículo 3 del RCFF, los avalúos que se practiquen para efectos fiscales tienen una vigencia de un año, contado a partir de la fecha en que se emitan. Las autoridades fiscales los aceptan para los bienes que se ofrezcan en garantía del interés fiscal o cuando se necesite un avalúo conforme al Capítulo III del Título V del CFF.
+
+Ten en cuenta que, si después del avalúo se hacen construcciones, instalaciones o mejoras permanentes al inmueble, los valores del avalúo quedan sin efecto aunque no haya pasado el año. Además, el avalúo debe haberlo practicado alguno de los peritos que enlista el artículo: el INDAABIN, una institución de crédito, un corredor público con registro vigente ante la Secretaría de Economía o una empresa dedicada a la compraventa o subasta de bienes.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""1"", ""unidad"": ""años""}], ""articulos"": [""RCFF 3""]}
+```"
+G13,reglamento,precisa,dato,sin_rag,no,"Venta de tortillas como producto (tortillería, tienda): no; Tortillas vendidas como producto de alimentación: 0 %; Platillos preparados con tortilla para consumo en el lugar, para llevar o a domicilio: 16 %",0/1,False,LIVA 2-A,False,,,,,,518,1128,9.03,claude-sonnet-5-5,,"No. La enajenación de tortillas (de maíz o de harina, incluso la masa) es una venta de producto destinado a la alimentación y está gravada a tasa 0% conforme al artículo 2-A, fracción I, inciso b) de la LIVA. La tortilla se vende como producto básico sin preparación adicional. No encaja en la excepción de ""alimentos preparados para su consumo en el lugar o establecimiento en que se enajenen"", que se grava al 16%.
+
+Esa excepción aplica a alimentos listos para consumirse, como los que vende un restaurante, una fonda o un puesto de comida, incluso si son para llevar o a domicilio. Si la tortilla se sirve como parte de un platillo preparado, como tacos, quesadillas o una comida corrida, ese platillo sí se grava al 16%. La tortilla vendida sola, por kilo o por pieza, mantiene la tasa 0%.
+
+```json
+{""valores"": [{""sujeto"": ""Venta de tortillas como producto (tortillería, tienda)"", ""valor"": ""no"", ""unidad"": null}, {""sujeto"": ""Tortillas vendidas como producto de alimentación"", ""valor"": ""0"", ""unidad"": ""%""}, {""sujeto"": ""Platillos preparados con tortilla para consumo en el lugar, para llevar o a domicilio"", ""valor"": ""16"", ""unidad"": ""%""}], ""articulos"": [""LIVA 2-A""]}
+```"
+G13,reglamento,precisa,dato,rag_vector,no,"Tortillas de maíz o de trigo enajenadas fuera de restaurantes, fondas, cafeterías y establecimientos similares: no; Tortillas enajenadas en restaurantes, fondas, cafeterías y establecimientos similares: sí",0/1,False,RLIVA 10-A; LIVA 2-A,True,5,RLIVA 10-A; LIVA 2-A; CFF 58; LISR 148,True,1.0,1.0,6313,428,3.28,claude-sonnet-5-5,,"No. Según el artículo 10-A del RLIVA, para efectos del artículo 2o.-A, fracción I, último párrafo de la Ley del IVA, las tortillas de maíz o de trigo (fracción IV) no se consideran alimentos preparados para su consumo en el lugar o establecimiento en que se enajenan. Por eso su enajenación mantiene la tasa del 0% que la Ley aplica a los productos destinados a la alimentación humana, y no pasa a la tasa del 16% que corresponde a los alimentos preparados.
+
+Hay una excepción. Si las tortillas se enajenan en restaurantes, fondas, cafeterías y demás establecimientos similares, la regla anterior no aplica y la tasa es del 16%.
+
+```json
+{""valores"": [{""sujeto"": ""Tortillas de maíz o de trigo enajenadas fuera de restaurantes, fondas, cafeterías y establecimientos similares"", ""valor"": ""no"", ""unidad"": null}, {""sujeto"": ""Tortillas enajenadas en restaurantes, fondas, cafeterías y establecimientos similares"", ""valor"": ""sí"", ""unidad"": null}], ""articulos"": [""RLIVA 10-A"", ""LIVA 2o.-A""]}
+```"
+G14,reglamento,precisa,dato,sin_rag,24 horas,3 días naturales,0/1,False,CFF 29; CFF 29-A; RCFF 39,True,,,,,,518,1751,13.27,claude-sonnet-5-5,,"Debes remitir el CFDI al proveedor de certificación (PAC) dentro de los **3 días naturales siguientes** a aquel en que se realizó la operación (aproximadamente 72 horas). El PAC lo valida, le asigna folio y le incorpora el sello digital del SAT, y después debes entregarlo o enviarlo al cliente. Esto deriva de que el CFDI debe expedirse al realizarse la operación (CFF 29 y 29-A, y su desarrollo en el RCFF). No recuerdo con certeza el artículo exacto del reglamento que fija el plazo, así que conviene que lo verifiques en el texto vigente.
+
+Si no emites el comprobante a tiempo, el cliente podría no poder deducir el gasto ni acreditar el IVA, y tú podrías enfrentar sanciones por no expedir comprobantes (CFF 83 y 84).
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""3"", ""unidad"": ""días naturales""}], ""articulos"": [""CFF 29"", ""CFF 29-A"", ""RCFF 39""]}
+```"
+G14,reglamento,precisa,dato,rag_vector,24 horas,24 horas,1/1,True,RCFF 39; CFF 29,True,5,RCFF 39; CFF 17-H Bis; CFF 29,True,1.0,1.0,6041,278,2.67,claude-sonnet-5-5,,"De acuerdo con el artículo 39 del RCFF, que desarrolla el artículo 29, segundo párrafo, fracción IV del CFF, debes remitir el CFDI al SAT o al proveedor de certificación autorizado a más tardar dentro de las **veinticuatro horas** siguientes a que haya tenido lugar la operación, acto o actividad que originó la obligación de expedirlo.
+
+Por su parte, el artículo 29, fracción IV del CFF establece que el comprobante se envía antes de su expedición, para que se validen sus requisitos, se asigne el folio y se incorpore el sello digital del SAT.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""24"", ""unidad"": ""horas""}], ""articulos"": [""RCFF 39"", ""CFF 29""]}
+```"
+G15,por_numero,precisa,atribucion,sin_rag,inexistencia de las operaciones,Procedimiento contra la emisión y uso de comprobantes fiscales que amparan operaciones inexistentes (EFOS/EDOS); Contribuyente emisor presunto (EFOS): 15 días; Contribuyente que dedujo o acreditó con esos comprobantes (EDOS): 30 días,1/1,True,CFF 69-B; CFF 69-B Bis; CFF 69-B Ter,True,,,,,,509,704,5.45,claude-sonnet-5-5,,"El artículo 69-B del CFF regula el procedimiento aplicable a quienes emiten comprobantes fiscales (CFDI) sin contar con los activos, personal, infraestructura o capacidad material para prestar los servicios o producir, comercializar o entregar los bienes que amparan, o bien que estén no localizados. A estos contribuyentes se les conoce como ""EFOS"" (empresas que facturan operaciones simuladas). Cuando la autoridad detecta esta situación, les notifica mediante buzón tributario, su página de internet y el DOF, para que en un plazo de 15 días desvirtúen los hechos. Si no lo hacen, se publica el listado definitivo y los comprobantes se consideran sin efectos fiscales.
+
+Quienes dedujeron o acreditaron fiscalmente con esos comprobantes (los ""EDOS"") tienen un plazo de 30 días, contados desde la publicación en el DOF del listado definitivo, para acreditar que efectivamente recibieron los servicios o adquirieron los bienes, o bien corregir su situación fiscal. Si no lo hacen, las operaciones se consideran inexistentes para efectos fiscales. El artículo 69-B Bis prevé un procedimiento similar para la transmisión indebida de pérdidas fiscales y el 69-B Ter para los comprobantes emitidos por quienes no tienen derecho a ellos.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""Procedimiento contra la emisión y uso de comprobantes fiscales que amparan operaciones inexistentes (EFOS/EDOS)"", ""unidad"": null}, {""sujeto"": ""Contribuyente emisor presunto (EFOS)"", ""valor"": ""15"", ""unidad"": ""días""}, {""sujeto"": ""Contribuyente que dedujo o acreditó con esos comprobantes (EDOS)"", ""valor"": ""30"", ""unidad"": ""días""}], ""articulos"": [""CFF 69-B"", ""CFF 69-B Bis"", ""CFF 69-B Ter""]}
+```"
+G15,por_numero,precisa,atribucion,rag_vector,inexistencia de las operaciones,"Procedimiento para presumir y declarar la inexistencia de operaciones amparadas en comprobantes fiscales (facturación de operaciones simuladas, EFOS); Contribuyente notificado como presunto emisor (plazo para desvirtuar): 15 días; Contribuyente notificado (prórroga única): 5 días; Autoridad (plazo para resolver): 50 días; Quien dio efectos fiscales a los comprobantes (plazo tras la publicación del listado): 30 días",1/1,True,CFF 69-B,True,5,CFF 69-B; CFF 69-B Bis; CFF 69-B Ter; CFF 29-A Bis,True,1.0,1.0,5166,889,5.84,claude-sonnet-5-5,,"El artículo 69-B del CFF regula el procedimiento contra las empresas que facturan operaciones simuladas (conocidas como EFOS). La autoridad presume que las operaciones son inexistentes cuando un contribuyente emite comprobantes sin contar con los activos, personal, infraestructura o capacidad material para prestar los servicios o entregar los bienes que amparan, o cuando se encuentra no localizado. La presunción también opera si el contribuyente emite comprobantes por operaciones de otro contribuyente al que se dejaron sin efectos o se restringieron los certificados de sello digital (CFF 17-H y 17-H Bis), o con los activos o el personal de ese otro contribuyente.
+
+El procedimiento es el siguiente:
+- La autoridad notifica al contribuyente por buzón tributario, en la página del SAT y en el DOF.
+- El contribuyente tiene 15 días para desvirtuar los hechos, con una prórroga única de 5 días.
+- La autoridad tiene 50 días para resolver.
+- Si el contribuyente no desvirtúa los hechos, se publica un listado definitivo, nunca antes de 30 días después de notificada la resolución. Sus efectos generales son que las operaciones de esos comprobantes no producen ni produjeron efecto fiscal.
+
+Quienes dieron efectos fiscales a esos comprobantes tienen 30 días posteriores a la publicación para acreditar que sí recibieron los bienes o servicios, o para corregir su situación fiscal. Si no lo hacen, la autoridad determina los créditos fiscales correspondientes y las operaciones se consideran actos o contratos simulados para efectos de los delitos previstos en el Código.
+
+```json
+{""valores"": [{""sujeto"": null, ""valor"": ""Procedimiento para presumir y declarar la inexistencia de operaciones amparadas en comprobantes fiscales (facturación de operaciones simuladas, EFOS)"", ""unidad"": null}, {""sujeto"": ""Contribuyente notificado como presunto emisor (plazo para desvirtuar)"", ""valor"": ""15"", ""unidad"": ""días""}, {""sujeto"": ""Contribuyente notificado (prórroga única)"", ""valor"": ""5"", ""unidad"": ""días""}, {""sujeto"": ""Autoridad (plazo para resolver)"", ""valor"": ""50"", ""unidad"": ""días""}, {""sujeto"": ""Quien dio efectos fiscales a los comprobantes (plazo tras la publicación del listado)"", ""valor"": ""30"", ""unidad"": ""días""}], ""articulos"": [""CFF 69-B""]}
+```"

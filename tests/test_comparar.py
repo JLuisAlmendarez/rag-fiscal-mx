@@ -19,6 +19,7 @@ from evals.comparar import (
     extraer,
     metricas,
     normalizar_cita,
+    recalificar,
     resumen,
 )
 from evals.golden import Caso, Valor, cargar_golden
@@ -115,6 +116,15 @@ def test_evaluar_con_dos_sujetos() -> None:
     assert evaluar(g04, solo_fisicas) == (1, 2)
     assert evaluar(g04, ambos) == (2, 2)
     assert evaluar(g04, None) == (0, 2)
+
+
+def test_el_sujeto_no_se_califica() -> None:
+    g13 = _caso("G13")  # esperado: "no"
+    con_sujeto = Extraido([ValorObtenido("no", None, "Venta de tortillas en tienda")], [])
+    assert evaluar(g13, con_sujeto) == (1, 1)
+    g01 = _caso("G01")  # esperado: 16 %; el 16 del sujeto no debe contar
+    numero_en_sujeto = Extraido([ValorObtenido("8", "%", "Región fronteriza, no el 16 %")], [])
+    assert evaluar(g01, numero_en_sujeto) == (0, 1)
 
 
 # --- Métricas de búsqueda ------------------------------------------------------------
@@ -221,3 +231,23 @@ def test_rag_sin_buscador_se_registra_como_error() -> None:
 def test_una_llave_invalida_detiene_la_corrida() -> None:
     with pytest.raises(ConfiguracionError):
         comparar([_caso("G01")], ModeloFalso(ConfiguracionError("401")), None, ["sin_rag"])
+
+
+def test_recalificar_sin_llamar_apis(tmp_path: Path) -> None:
+    filas = comparar([_caso("G09")], ModeloFalso(), buscador_falso)
+    for fila in filas:  # como si un calificador anterior lo hubiera hecho mal
+        fila.acierto, fila.aciertos = False, "0/2"
+    filas[1].hit = False
+    filas.append(
+        comparar([_caso("G01")], ModeloFalso(ErrorExternoError("Claude: 500")), None, ["sin_rag"])[
+            0
+        ]
+    )
+    ruta = tmp_path / "corrida.csv"
+    escribir_csv(filas, ruta)
+
+    sin, con, con_error = recalificar(ruta, cargar_golden())
+    assert (sin.aciertos, con.aciertos) == ("1/2", "2/2")
+    assert (con.hit, con.recall, con.chunks) == (True, 1.0, 3)
+    assert sin.hit is None
+    assert con_error.error == "Claude: 500"  # sin respuesta guardada: queda igual
