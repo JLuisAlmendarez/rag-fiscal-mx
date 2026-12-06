@@ -51,14 +51,19 @@ activa la protección de rama en `main` exigiendo el check `CI`.
 ## Evaluación
 
 ```bash
-make eval-comparar                          # golden set: Claude sin RAG y con RAG (gasta tokens)
+make eval-comparar                          # golden set: sin RAG y con RAG (gasta tokens)
 make eval-comparar ARGS="--solo G04 G09"    # solo esos casos
 make eval-comparar ARGS="--modos sin_rag"   # sin Voyage ni base
+make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
 ```
+
+El golden set (`src/evals/golden.yaml`) tiene 30 evals en seis subsecciones de 5: brecha
+de vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance y premisa
+falsa.
 
 Cada corrida escribe `resultados/comparacion-AAAAMMDD-HHMM.csv`: una fila por caso y modo,
 con el valor esperado y el obtenido, los artículos citados y, en modo RAG, hit, recall y
-MRR de la búsqueda.
+MRR de la búsqueda. Al final imprime los aciertos por modo y por grupo.
 
 ## Estructura
 

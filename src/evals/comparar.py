@@ -34,7 +34,7 @@ from app.busqueda import Resultado, articulos_en_orden, buscar_vector
 from app.config import get_settings
 from app.ingest.articulos import normalizar_articulo
 from app.ingest.embeddings import VoyageEmbedder
-from evals.golden import Caso, Valor, cargar_golden
+from evals.golden import GRUPOS, Caso, Valor, cargar_golden
 
 type Modo = Literal["sin_rag", "rag_vector"]
 MODOS: tuple[Modo, ...] = ("sin_rag", "rag_vector")
@@ -282,14 +282,21 @@ def coincide(esperado: Valor, obtenido: str) -> bool:
 
 
 def evaluar(caso: Caso, extraido: Extraido | None) -> tuple[int, int]:
-    """(valores esperados que aparecen en la respuesta, valores esperados)."""
-    esperados = caso.respuesta.valores
+    """(comprobaciones que pasan, comprobaciones): cada valor esperado y cada `debe_citar`.
+
+    En `no_encontrado` hay una sola comprobación: que la respuesta no dé ningún valor.
+    """
+    respuesta = caso.respuesta
+    if respuesta.tipo == "no_encontrado":
+        return int(extraido is not None and not extraido.valores), 1
+    total = len(respuesta.valores) + len(respuesta.debe_citar)
     if extraido is None:
-        return 0, len(esperados)
+        return 0, total
     # Sin el sujeto: "Venta de tortillas: no" debe calificarse como "no", y un número
     # escrito en el sujeto no debe contar como el valor.
-    aciertos = sum(any(coincide(e, o.cantidad) for o in extraido.valores) for e in esperados)
-    return aciertos, len(esperados)
+    valores = sum(any(coincide(e, o.cantidad) for o in extraido.valores) for e in respuesta.valores)
+    citas = sum(a in extraido.articulos for a in respuesta.debe_citar)
+    return valores + citas, total
 
 
 def metricas(nucleo: Sequence[str], recuperados: Sequence[str]) -> tuple[bool, float, float]:
@@ -306,13 +313,14 @@ def metricas(nucleo: Sequence[str], recuperados: Sequence[str]) -> tuple[bool, f
 @dataclass
 class Fila:
     id: str
+    grupo: str
     categoria: str
     estilo: str
     tipo: str
     modo: str
     esperado: str
     obtenido: str = ""
-    aciertos: str = ""  # "1/2": valores encontrados / esperados
+    aciertos: str = ""  # "1/2": comprobaciones que pasan (valores y debe_citar) / total
     acierto: bool = False  # todos los valores esperados aparecen
     articulos_citados: str = ""
     cita_nucleo: bool = False  # citó al menos un artículo del núcleo
@@ -330,11 +338,14 @@ class Fila:
 
 
 def _esperado(caso: Caso) -> str:
+    if caso.respuesta.tipo == "no_encontrado":
+        return "(no está en el corpus)"
     partes: list[str] = []
     for v in caso.respuesta.valores:
         valor = v.valor if isinstance(v.valor, str) else f"{v.valor:g}"
         texto = f"{valor} {v.unidad}" if v.unidad else valor
         partes.append(f"{v.sujeto}: {texto}" if v.sujeto else texto)
+    partes += [f"cita {a}" for a in caso.respuesta.debe_citar]
     return "; ".join(partes)
 
 
@@ -348,6 +359,7 @@ def contexto(resultados: Sequence[Resultado], pregunta: str) -> str:
 def ejecutar(caso: Caso, modo: Modo, modelo: Modelo, buscar: Buscador | None) -> Fila:
     fila = Fila(
         id=caso.id,
+        grupo=caso.grupo,
         categoria=caso.categoria,
         estilo=caso.estilo,
         tipo=caso.respuesta.tipo,
@@ -442,6 +454,8 @@ def recalificar(ruta: Path, casos: Sequence[Caso]) -> list[Fila]:
             datos = {c.name: _desde_csv(c.name, crudo.get(c.name, "")) for c in fields(Fila)}
             fila = Fila(**datos)  # pyright: ignore[reportArgumentType]
             fila.esperado = _esperado(caso)
+            fila.grupo = caso.grupo  # los CSVs viejos no la traen
+            fila.categoria, fila.tipo = caso.categoria, caso.respuesta.tipo
             if fila.recuperados:
                 recuperados = fila.recuperados.split("; ")
                 fila.hit, fila.recall, fila.mrr = metricas(caso.articulos.nucleo, recuperados)
@@ -487,7 +501,32 @@ def resumen(filas: Sequence[Fila]) -> str:
         }
         lineas.append("")
         lineas += [f"{g:20} {len(ids):2}  {' '.join(ids)}" for g, ids in grupos.items()]
+    lineas += ["", *_por_grupo(filas)]
     return "\n".join(lineas)
+
+
+def _por_grupo(filas: Sequence[Fila]) -> list[str]:
+    """Una línea por grupo: aciertos en cada modo y, con RAG, hit de la búsqueda."""
+    lineas = [f"{'grupo':22} " + "  ".join(f"{m:>10}" for m in MODOS) + f"  {'hit@k':>6}"]
+    for grupo in GRUPOS:
+        del_grupo = [f for f in filas if f.grupo == grupo]
+        if not del_grupo:
+            continue
+        celdas: list[str] = []
+        for modo in MODOS:
+            f_modo = [f for f in del_grupo if f.modo == modo]
+            celdas.append(f"{sum(f.acierto for f in f_modo)}/{len(f_modo)}" if f_modo else "-")
+        con_busqueda = [f for f in del_grupo if f.hit is not None]
+        hit = (
+            f"{sum(bool(f.hit) for f in con_busqueda)}/{len(con_busqueda)}" if con_busqueda else "-"
+        )
+        lineas.append(f"{grupo:22} " + "  ".join(f"{c:>10}" for c in celdas) + f"  {hit:>6}")
+    return lineas
+
+
+def seleccionar(casos: Sequence[Caso], solo: Sequence[str] | None) -> list[Caso]:
+    """Los casos a correr: todos, o solo los de `--solo`."""
+    return [c for c in casos if not solo or c.id in solo]
 
 
 # --- Línea de comandos -------------------------------------------------------------
@@ -528,12 +567,10 @@ def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
 
     casos = cargar_golden()
-    if args.solo:
-        faltan = set(args.solo) - {c.id for c in casos}
-        if faltan:
-            print(f"No existen en el golden set: {sorted(faltan)}", file=sys.stderr)
-            return 1
-        casos = [c for c in casos if c.id in args.solo]
+    if args.solo and (faltan := set(args.solo) - {c.id for c in casos}):
+        print(f"No existen en el golden set: {sorted(faltan)}", file=sys.stderr)
+        return 1
+    casos = seleccionar(casos, args.solo)
     modos: list[Modo] = args.modos
     llave_claude = _llave(settings.anthropic_api_key)
     llave_voyage = _llave(settings.voyage_api_key)

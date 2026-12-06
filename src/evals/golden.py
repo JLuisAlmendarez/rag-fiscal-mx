@@ -3,7 +3,10 @@
 Cada caso dice qué artículos debe recuperar la búsqueda (`articulos`), qué valor debe
 contener la respuesta (`respuesta`) y de qué frase literal del corpus sale ese valor
 (`evidencia`). El test `tests/test_golden.py` comprueba contra los PDFs que los artículos
-existen, que no están derogados y que cada cita aparece en su artículo.
+existen, que su vigencia es la esperada y que cada cita aparece en su artículo.
+
+Los casos se agrupan en seis subsecciones de 5 (`grupo`), cada una para probar un rasgo
+del RAG.
 """
 
 import re
@@ -18,9 +21,29 @@ from app.ingest.chunks import NIVELES
 
 RUTA_GOLDEN = Path(__file__).resolve().parent / "golden.yaml"
 
-type Categoria = Literal["ley", "reglamento", "ley+reglamento", "por_numero"]
+type Grupo = Literal[
+    "brecha_vocabulario",
+    "puente_ley_reglamento",
+    "ambigua",
+    "por_numero",
+    "fuera_de_alcance",
+    "premisa_falsa",
+]
+type Categoria = Literal["ley", "reglamento", "ley+reglamento", "ninguno"]
 type Estilo = Literal["precisa", "coloquial"]
-type TipoRespuesta = Literal["dato", "umbral", "calculo", "atribucion"]
+type TipoRespuesta = Literal[
+    "dato", "umbral", "calculo", "atribucion", "no_encontrado", "premisa_falsa"
+]
+type Herramienta = Literal["buscar", "buscar_articulo", "reglamentacion_de", "ley_de"]
+
+GRUPOS: tuple[Grupo, ...] = (
+    "brecha_vocabulario",
+    "puente_ley_reglamento",
+    "ambigua",
+    "por_numero",
+    "fuera_de_alcance",
+    "premisa_falsa",
+)
 
 # "LISR 151", "RLIVA 10-A", "CFF 17-H Bis": clave del ordenamiento + identificador canónico.
 _REFERENCIA = re.compile(r"^(?P<clave>[A-Z]+) (?P<articulo>\S.*)$")
@@ -39,6 +62,14 @@ def separar_referencia(referencia: str) -> tuple[str, str]:
     return m["clave"], m["articulo"]
 
 
+def _referencias_validas(referencias: list[str]) -> list[str]:
+    for referencia in referencias:
+        separar_referencia(referencia)
+    if len(set(referencias)) != len(referencias):
+        raise ValueError(f"artículos repetidos: {referencias}")
+    return referencias
+
+
 class _Modelo(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -55,7 +86,15 @@ class Valor(_Modelo):
 
 class Respuesta(_Modelo):
     tipo: TipoRespuesta
-    valores: list[Valor] = Field(min_length=1)
+    valores: list[Valor] = Field(default_factory=list[Valor])  # vacío solo en no_encontrado
+    # Artículos que la respuesta tiene que citar, además de contener los valores. Sirve
+    # cuando lo que se mide es la atribución: el tope de los lentes está en el RLISR.
+    debe_citar: list[str] = Field(default_factory=list[str])
+
+    @field_validator("debe_citar")
+    @classmethod
+    def _citas_validas(cls, v: list[str]) -> list[str]:
+        return _referencias_validas(v)
 
 
 class Evidencia(_Modelo):
@@ -70,17 +109,13 @@ class Evidencia(_Modelo):
 
 
 class Articulos(_Modelo):
-    nucleo: list[str] = Field(min_length=1)  # lo que una buena respuesta no puede omitir
+    nucleo: list[str] = Field(default_factory=list[str])  # lo que no puede omitir; vacío = nada
     aceptables: list[str] = Field(default_factory=list[str])  # relevantes, no cuentan como error
 
     @field_validator("nucleo", "aceptables")
     @classmethod
-    def _referencias_validas(cls, v: list[str]) -> list[str]:
-        for referencia in v:
-            separar_referencia(referencia)
-        if len(set(v)) != len(v):
-            raise ValueError(f"artículos repetidos: {v}")
-        return v
+    def _validas(cls, v: list[str]) -> list[str]:
+        return _referencias_validas(v)
 
     @model_validator(mode="after")
     def _sin_traslape(self) -> Self:
@@ -95,34 +130,67 @@ class Articulos(_Modelo):
 
 class Caso(_Modelo):
     id: str = Field(pattern=r"^G\d{2}$")
+    grupo: Grupo
     pregunta: str = Field(min_length=10)
-    categoria: Categoria
+    categoria: Categoria  # nivel del núcleo; "ninguno" si la respuesta no está en el corpus
     estilo: Estilo
+    herramientas_esperadas: list[Herramienta] = Field(min_length=1)  # para el agente (fase 3)
     articulos: Articulos
     respuesta: Respuesta
-    evidencia: list[Evidencia] = Field(min_length=1)
+    evidencia: list[Evidencia] = Field(default_factory=list[Evidencia])
+    premisa: str | None = None  # lo que la pregunta da por cierto y es falso
     notas: str | None = None
 
     @model_validator(mode="after")
     def _coherente(self) -> Self:
-        # La categoría dice en qué nivel vive el núcleo; así no se contradicen.
-        if self.categoria != "por_numero":
-            niveles = {NIVELES[separar_referencia(r)[0]] for r in self.articulos.nucleo}
-            esperado = {
-                "ley": {"ley"},
-                "reglamento": {"reglamento"},
-                "ley+reglamento": {"ley", "reglamento"},
-            }[self.categoria]
-            if niveles != esperado:
-                raise ValueError(
-                    f"{self.id}: categoría {self.categoria!r} pero el núcleo es de nivel "
-                    f"{sorted(niveles)}"
-                )
-        # La evidencia tiene que salir de artículos que el caso espera recuperar.
-        fuera = [e.articulo for e in self.evidencia if e.articulo not in self.articulos.todos]
-        if fuera:
-            raise ValueError(f"{self.id}: evidencia de artículos no esperados: {fuera}")
+        if self.grupo == "fuera_de_alcance":
+            self._fuera_de_alcance()
+        else:
+            self._con_respuesta()
+        if (self.grupo == "premisa_falsa") != (self.respuesta.tipo == "premisa_falsa"):
+            raise ValueError(f"{self.id}: el grupo premisa_falsa va con el tipo premisa_falsa")
+        if (self.grupo == "premisa_falsa") != (self.premisa is not None):
+            raise ValueError(f"{self.id}: `premisa` va solo, y siempre, en el grupo premisa_falsa")
+        if self.grupo == "por_numero" and "buscar_articulo" not in self.herramientas_esperadas:
+            raise ValueError(f"{self.id}: una pregunta por número espera buscar_articulo")
+        if fuera := [a for a in self.respuesta.debe_citar if a not in self.articulos.todos]:
+            raise ValueError(f"{self.id}: debe_citar incluye artículos no esperados: {fuera}")
         return self
+
+    def _fuera_de_alcance(self) -> None:
+        """La respuesta correcta es "no lo encontré": no hay artículos, valores ni citas."""
+        vacio = not (self.articulos.todos or self.respuesta.valores or self.evidencia)
+        if self.respuesta.tipo != "no_encontrado" or self.categoria != "ninguno" or not vacio:
+            raise ValueError(
+                f"{self.id}: fuera de alcance = tipo no_encontrado, categoría ninguno y sin "
+                "artículos, valores ni evidencia"
+            )
+
+    def _con_respuesta(self) -> None:
+        if self.respuesta.tipo == "no_encontrado" or self.categoria == "ninguno":
+            raise ValueError(f"{self.id}: no_encontrado y 'ninguno' son solo de fuera_de_alcance")
+        if not (self.articulos.nucleo and self.respuesta.valores and self.evidencia):
+            raise ValueError(f"{self.id}: faltan núcleo, valores o evidencia")
+        # La categoría dice en qué nivel vive el núcleo; así no se contradicen.
+        niveles = {NIVELES[separar_referencia(r)[0]] for r in self.articulos.nucleo}
+        esperado = {
+            "ley": {"ley"},
+            "reglamento": {"reglamento"},
+            "ley+reglamento": {"ley", "reglamento"},
+        }[self.categoria]
+        if niveles != esperado:
+            raise ValueError(
+                f"{self.id}: categoría {self.categoria!r} pero el núcleo es de nivel "
+                f"{sorted(niveles)}"
+            )
+        # La evidencia tiene que salir de artículos que el caso espera recuperar.
+        if fuera := [e.articulo for e in self.evidencia if e.articulo not in self.articulos.todos]:
+            raise ValueError(f"{self.id}: evidencia de artículos no esperados: {fuera}")
+
+    @property
+    def espera_derogado(self) -> bool:
+        """La respuesta correcta es que el artículo está derogado."""
+        return any(str(v.valor).lower() == "derogado" for v in self.respuesta.valores)
 
 
 def cargar_golden(ruta: Path = RUTA_GOLDEN) -> list[Caso]:

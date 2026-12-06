@@ -1,6 +1,7 @@
 """El golden set: esquema, coherencia de cada caso y citas comprobadas contra el corpus."""
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -10,15 +11,17 @@ from pydantic import ValidationError
 from app.ingest.estructura import Articulo
 from app.ingest.imagenes import cargar_imagenes
 from app.ingest.tuberia import ARCHIVOS, IMAGENES, procesar
-from evals.golden import Caso, cargar_golden, separar_referencia
+from evals.golden import GRUPOS, Caso, cargar_golden, separar_referencia
 
 
 def _caso(**cambios: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "id": "G99",
+        "grupo": "ambigua",
         "pregunta": "¿Cuál es la tasa general del IVA?",
         "categoria": "ley",
         "estilo": "precisa",
+        "herramientas_esperadas": ["buscar"],
         "articulos": {"nucleo": ["LIVA 1"]},
         "respuesta": {"tipo": "dato", "valores": [{"valor": 16, "unidad": "%"}]},
         "evidencia": [{"articulo": "LIVA 1", "cita": "la tasa del 16%"}],
@@ -57,8 +60,64 @@ def test_categoria_debe_coincidir_con_el_nucleo() -> None:
         Caso.model_validate(_caso(categoria="ley+reglamento"))
 
 
-def test_por_numero_no_exige_nivel() -> None:
-    Caso.model_validate(_caso(categoria="por_numero"))
+def test_por_numero_espera_buscar_articulo() -> None:
+    with pytest.raises(ValidationError, match="buscar_articulo"):
+        Caso.model_validate(_caso(grupo="por_numero"))
+    Caso.model_validate(_caso(grupo="por_numero", herramientas_esperadas=["buscar_articulo"]))
+
+
+def _fuera_de_alcance(**cambios: Any) -> dict[str, Any]:
+    return (
+        _caso(
+            grupo="fuera_de_alcance",
+            categoria="ninguno",
+            articulos={},
+            respuesta={"tipo": "no_encontrado"},
+            evidencia=[],
+        )
+        | cambios
+    )
+
+
+def test_fuera_de_alcance_valido() -> None:
+    caso = Caso.model_validate(_fuera_de_alcance())
+    assert caso.articulos.todos == []
+
+
+@pytest.mark.parametrize(
+    "cambio",
+    [
+        {"articulos": {"nucleo": ["LIVA 1"]}},
+        {"respuesta": {"tipo": "no_encontrado", "valores": [{"valor": 16}]}},
+        {"categoria": "ley"},
+        {"respuesta": {"tipo": "dato"}},
+    ],
+)
+def test_fuera_de_alcance_no_lleva_respuesta(cambio: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="fuera de alcance"):
+        Caso.model_validate(_fuera_de_alcance(**cambio))
+
+
+def test_no_encontrado_solo_en_fuera_de_alcance() -> None:
+    with pytest.raises(ValidationError, match="solo de fuera_de_alcance"):
+        Caso.model_validate(_caso(respuesta={"tipo": "no_encontrado"}))
+
+
+def test_premisa_falsa_exige_premisa_y_tipo() -> None:
+    respuesta = {"tipo": "premisa_falsa", "valores": [{"valor": 16, "unidad": "%"}]}
+    with pytest.raises(ValidationError, match="premisa"):
+        Caso.model_validate(_caso(grupo="premisa_falsa", respuesta=respuesta))
+    with pytest.raises(ValidationError, match="premisa_falsa"):
+        Caso.model_validate(_caso(grupo="premisa_falsa", premisa="El IVA es del 15%."))
+    Caso.model_validate(
+        _caso(grupo="premisa_falsa", premisa="El IVA es del 15%.", respuesta=respuesta)
+    )
+
+
+def test_debe_citar_un_articulo_esperado() -> None:
+    respuesta = {"tipo": "dato", "valores": [{"valor": 16}], "debe_citar": ["LIVA 2-A"]}
+    with pytest.raises(ValidationError, match="debe_citar"):
+        Caso.model_validate(_caso(respuesta=respuesta))
 
 
 def test_evidencia_de_articulo_no_esperado() -> None:
@@ -79,7 +138,8 @@ def test_campos_desconocidos_se_rechazan() -> None:
 def test_ids_repetidos(tmp_path: Path) -> None:
     ruta = tmp_path / "golden.yaml"
     ruta.write_text(
-        "- {id: G01, pregunta: '¿Cuál es la tasa del IVA?', categoria: ley, estilo: precisa,"
+        "- {id: G01, grupo: ambigua, pregunta: '¿Cuál es la tasa del IVA?',"
+        " categoria: ley, estilo: precisa, herramientas_esperadas: [buscar],"
         " articulos: {nucleo: [LIVA 1]}, respuesta: {tipo: dato, valores: [{valor: 16}]},"
         " evidencia: [{articulo: LIVA 1, cita: 'la tasa del 16%'}]}\n" * 2,
         encoding="utf-8",
@@ -89,9 +149,13 @@ def test_ids_repetidos(tmp_path: Path) -> None:
 
 
 def test_el_golden_set_carga() -> None:
-    casos = cargar_golden()
-    assert len(casos) == 15
-    assert [c.id for c in casos] == [f"G{i:02d}" for i in range(1, 16)]
+    # Ids estables: G04, G06, G07, G10 y G15 vienen de la primera corrida.
+    esperados = ["G04", "G06", "G07", "G10"] + [f"G{i}" for i in range(15, 41)]
+    assert sorted(c.id for c in cargar_golden()) == esperados
+
+
+def test_seis_subsecciones_de_cinco() -> None:
+    assert Counter(c.grupo for c in cargar_golden()) == dict.fromkeys(GRUPOS, 5)
 
 
 # --- Contra el corpus (se salta sin los PDFs) ---------------------------------------
@@ -114,10 +178,16 @@ def corpus() -> dict[str, Articulo]:
 
 
 @pytest.mark.parametrize("caso", cargar_golden(), ids=lambda c: c.id)
-def test_articulos_existen_y_estan_vigentes(caso: Caso, corpus: dict[str, Articulo]) -> None:
+def test_articulos_existen_y_su_vigencia_es_la_esperada(
+    caso: Caso, corpus: dict[str, Articulo]
+) -> None:
     for referencia in caso.articulos.todos:
         assert referencia in corpus, f"{caso.id}: {referencia} no existe en el corpus"
-        assert not corpus[referencia].derogado, f"{caso.id}: {referencia} está derogado"
+        derogado = corpus[referencia].derogado
+        # Solo un caso que pregunta justamente por un derogado puede apuntar a uno.
+        assert derogado == (caso.espera_derogado and referencia in caso.articulos.nucleo), (
+            f"{caso.id}: {referencia} {'está' if derogado else 'no está'} derogado"
+        )
 
 
 @pytest.mark.parametrize("caso", cargar_golden(), ids=lambda c: c.id)
