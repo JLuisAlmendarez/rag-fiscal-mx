@@ -3,7 +3,7 @@
 RAG agéntico sobre el CFF, la LISR y la LIVA y sus tres reglamentos. El agente sigue las
 referencias de reglamento a ley y responde distinguiendo qué dice cada nivel.
 
-Estado: **fase 0** (base del proyecto).
+Estado: fases 0 (base) y 1 (ingesta) terminadas; **fase 2** (búsqueda) en curso.
 
 ## Requisitos
 
@@ -18,7 +18,13 @@ make env        # crea .env; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
                 # (la de Voyage se crea en MongoDB Atlas)
 make up         # Postgres de la app + Langfuse
 make migrate    # aplica migrations/
+make ingest     # PDFs → chunks, vectores (Voyage) y aristas en Postgres
 ```
+
+La ingesta espera los PDFs de diputados.gob.mx con estos nombres: `data/leyes/{CFF,LISR,LIVA}.pdf`
+y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`. Correrla otra vez sin cambios no gasta tokens; las
+opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo LISR`, `--reembeber`,
+`--sin-tope`).
 
 - Postgres de la app: `localhost:5433` (usuario `rag`, base `rag`); `make db` abre psql
 - Langfuse: <http://localhost:3000>, con `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`
@@ -35,16 +41,19 @@ make format     # formatea y corrige lo automático
 ```
 
 Para correr los de integración contra un Postgres vacío propio:
-`TEST_DATABASE_URL=postgresql://... make test-int`.
+`TEST_DATABASE_URL=postgresql://... make test-int`. La regresión contra el corpus
+(`tests/test_corpus.py`) se salta si los PDFs no están en `data/`.
 
 CI (GitHub Actions) corre ruff, Pyright y los unit tests en cada push y PR, y después los de
-integración. Para bloquear merges, activa la protección de rama en `main` exigiendo el check `CI`.
+integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile. Para bloquear merges,
+activa la protección de rama en `main` exigiendo el check `CI`.
 
 ## Estructura
 
 ```
-migrations/     SQL numerado (yoyo): 001_init = ordenamientos, chunks, referencias
-data/           PDFs (no se versionan; se montan como volumen)
+migrations/     SQL numerado (yoyo), con rollback: 001_init = ordenamientos, chunks, referencias;
+                002_derogados_y_externas = artículos derogados y normas fuera del corpus
+data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml (tarifas y fórmulas)
 src/app/        config, migrate, ingest/, llm/, tools/  (graph.py y api.py llegan en la fase 3)
 src/ui/         Chainlit (fase 4)
 src/evals/      golden set y DeepEval (fase 3)
