@@ -6,6 +6,8 @@ Cada caso se contesta en dos modos:
 
 - `sin_rag`: solo la pregunta. Mide lo que el modelo sabe de memoria.
 - `rag_vector`: la pregunta más los k chunks de la búsqueda vectorial. Mide el sistema.
+- `rag_rerank`: igual, pero los k chunks salen de reordenar con el reranker los N primeros
+  del vector (opcional: `--modos sin_rag rag_vector rag_rerank`).
 
 La respuesta termina en un bloque JSON con los valores y los artículos citados; los
 valores se comparan con los del golden set sin otro LLM de juez (ver `coincide`).
@@ -18,27 +20,33 @@ import json
 import re
 import sys
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
-from typing import Literal, Protocol, Self, cast
+from typing import Literal, Protocol, cast
 
 import anthropic
 import psycopg
-import voyageai.error
-from pydantic import SecretStr
 
-from app.busqueda import Resultado, articulos_en_orden, buscar_vector
+from app.busqueda import Resultado, VoyageReranker, articulos_en_orden
 from app.config import get_settings
 from app.ingest.articulos import normalizar_articulo
 from app.ingest.embeddings import VoyageEmbedder
+from evals.comun import (
+    RESULTADOS,
+    BusquedaVoyage,
+    ConfiguracionError,
+    ErrorExternoError,
+    EscritorCsv,
+    llave,
+)
 from evals.golden import GRUPOS, Caso, Valor, cargar_golden
 
-type Modo = Literal["sin_rag", "rag_vector"]
-MODOS: tuple[Modo, ...] = ("sin_rag", "rag_vector")
-RESULTADOS = Path(__file__).resolve().parents[2] / "resultados"
+type Modo = Literal["sin_rag", "rag_vector", "rag_rerank"]
+MODOS: tuple[Modo, ...] = ("sin_rag", "rag_vector", "rag_rerank")
+MODOS_POR_OMISION: tuple[Modo, ...] = ("sin_rag", "rag_vector")
 
 SISTEMA = """\
 Eres un asistente experto en derecho fiscal federal mexicano: Código Fiscal de la \
@@ -66,14 +74,6 @@ respuesta, dilo y deja "valores" vacío.
 
 
 # --- El modelo y la búsqueda (inyectables, para probar sin red) ---------------------
-
-
-class ErrorExternoError(Exception):
-    """Falló una API (Claude o Voyage): el caso se registra con error y se sigue."""
-
-
-class ConfiguracionError(Exception):
-    """Llave inválida o modelo inexistente: fallarían todos los casos, así que se detiene."""
 
 
 @dataclass(frozen=True)
@@ -377,9 +377,9 @@ def ejecutar(caso: Caso, modo: Modo, modelo: Modelo, buscar: Buscador | None) ->
     )
     inicio = perf_counter()
     try:
-        if modo == "rag_vector":
+        if modo != "sin_rag":
             if buscar is None:
-                raise ErrorExternoError("rag_vector necesita un buscador")
+                raise ErrorExternoError(f"{modo} necesita un buscador")
             resultados = buscar(caso.pregunta)
             recuperados = articulos_en_orden(resultados)
             fila.chunks, fila.recuperados = len(resultados), "; ".join(recuperados)
@@ -418,14 +418,15 @@ def calificar(fila: Fila, caso: Caso) -> None:
 def comparar(
     casos: Sequence[Caso],
     modelo: Modelo,
-    buscar: Buscador | None,
-    modos: Sequence[Modo] = MODOS,
+    buscadores: Mapping[Modo, Buscador] | None = None,
+    modos: Sequence[Modo] = MODOS_POR_OMISION,
     avance: Callable[[Fila], None] | None = None,
 ) -> list[Fila]:
+    """Cada caso en cada modo. `buscadores` da el buscador de cada modo con RAG."""
     filas: list[Fila] = []
     for caso in casos:
         for modo in modos:
-            fila = ejecutar(caso, modo, modelo, buscar)
+            fila = ejecutar(caso, modo, modelo, (buscadores or {}).get(modo))
             filas.append(fila)
             if avance:
                 avance(fila)
@@ -474,37 +475,17 @@ def recalificar(ruta: Path, casos: Sequence[Caso]) -> list[Fila]:
     return filas
 
 
-class EscritorCsv:
-    """Escribe cada fila en cuanto termina: si la corrida se cae, lo ya pagado no se pierde."""
-
-    def __init__(self, ruta: Path) -> None:
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        self.ruta = ruta
-        self.filas = 0
-        self._archivo = ruta.open("w", encoding="utf-8", newline="")
-        self._escritor = csv.DictWriter(self._archivo, fieldnames=[c.name for c in fields(Fila)])
-        self._escritor.writeheader()
-
-    def escribir(self, fila: Fila) -> None:
-        self._escritor.writerow(asdict(fila))
-        self._archivo.flush()  # a disco ya, no al cerrar
-        self.filas += 1
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self._archivo.close()
+CAMPOS = [c.name for c in fields(Fila)]
 
 
 def escribir_csv(filas: Sequence[Fila], ruta: Path) -> None:
-    with EscritorCsv(ruta) as escritor:
+    with EscritorCsv(ruta, CAMPOS) as escritor:
         for fila in filas:
-            escritor.escribir(fila)
+            escritor.escribir(asdict(fila))
 
 
 def resumen(filas: Sequence[Fila]) -> str:
-    """Aciertos por modo y, si están los dos modos, qué cambió con el RAG."""
+    """Aciertos por modo y, para cada modo con RAG, qué cambió respecto a sin RAG."""
     lineas: list[str] = []
     for modo in MODOS:
         delmodo = [f for f in filas if f.modo == modo]
@@ -516,41 +497,44 @@ def resumen(filas: Sequence[Fila]) -> str:
             f"   cita del núcleo {sum(f.cita_nucleo for f in delmodo):2}/{n}"
             f"   errores {sum(bool(f.error) for f in delmodo)}"
         )
-        if modo == "rag_vector":
-            medibles = [f for f in delmodo if f.hit is not None]
+        if medibles := [f for f in delmodo if f.hit is not None]:
             linea += f"   hit@k {sum(bool(f.hit) for f in medibles):2}/{len(medibles)}"
         lineas.append(linea)
     sin = {f.id: f.acierto for f in filas if f.modo == "sin_rag"}
-    con = {f.id: f.acierto for f in filas if f.modo == "rag_vector"}
-    if comunes := sorted(sin.keys() & con.keys()):
-        grupos = {
-            "el RAG la corrigió": [i for i in comunes if not sin[i] and con[i]],
-            "acierta en los dos": [i for i in comunes if sin[i] and con[i]],
-            "falla en los dos": [i for i in comunes if not sin[i] and not con[i]],
-            "el RAG la empeoró": [i for i in comunes if sin[i] and not con[i]],
-        }
-        lineas.append("")
-        lineas += [f"{g:20} {len(ids):2}  {' '.join(ids)}" for g, ids in grupos.items()]
+    for modo in MODOS[1:]:
+        con = {f.id: f.acierto for f in filas if f.modo == modo}
+        if comunes := sorted(sin.keys() & con.keys()):
+            grupos = {
+                "el RAG la corrigió": [i for i in comunes if not sin[i] and con[i]],
+                "acierta en los dos": [i for i in comunes if sin[i] and con[i]],
+                "falla en los dos": [i for i in comunes if not sin[i] and not con[i]],
+                "el RAG la empeoró": [i for i in comunes if sin[i] and not con[i]],
+            }
+            lineas += ["", f"sin_rag → {modo}"]
+            lineas += [f"{g:20} {len(ids):2}  {' '.join(ids)}" for g, ids in grupos.items()]
     lineas += ["", *_por_grupo(filas)]
     return "\n".join(lineas)
 
 
 def _por_grupo(filas: Sequence[Fila]) -> list[str]:
-    """Una línea por grupo: aciertos en cada modo y, con RAG, hit de la búsqueda."""
-    lineas = [f"{'grupo':22} " + "  ".join(f"{m:>10}" for m in MODOS) + f"  {'hit@k':>6}"]
+    """Una línea por grupo: aciertos en cada modo y hit de cada modo con RAG."""
+    modos = [m for m in MODOS if any(f.modo == m for f in filas)]
+    con_rag = [m for m in modos if m != "sin_rag"]
+    titulos = [*modos, *(f"hit {m.removeprefix('rag_')}" for m in con_rag)]
+    lineas = [f"{'grupo':22} " + "  ".join(f"{t:>11}" for t in titulos)]
     for grupo in GRUPOS:
         del_grupo = [f for f in filas if f.grupo == grupo]
         if not del_grupo:
             continue
         celdas: list[str] = []
-        for modo in MODOS:
+        for modo in modos:
             f_modo = [f for f in del_grupo if f.modo == modo]
-            celdas.append(f"{sum(f.acierto for f in f_modo)}/{len(f_modo)}" if f_modo else "-")
-        con_busqueda = [f for f in del_grupo if f.hit is not None]
-        hit = (
-            f"{sum(bool(f.hit) for f in con_busqueda)}/{len(con_busqueda)}" if con_busqueda else "-"
-        )
-        lineas.append(f"{grupo:22} " + "  ".join(f"{c:>10}" for c in celdas) + f"  {hit:>6}")
+            celdas.append(f"{sum(f.acierto for f in f_modo)}/{len(f_modo)}")
+        for modo in con_rag:
+            medibles = [f for f in del_grupo if f.modo == modo and f.hit is not None]
+            total = len(medibles)
+            celdas.append(f"{sum(bool(f.hit) for f in medibles)}/{total}" if total else "-")
+        lineas.append(f"{grupo:22} " + "  ".join(f"{c:>11}" for c in celdas))
     return lineas
 
 
@@ -560,13 +544,6 @@ def seleccionar(casos: Sequence[Caso], solo: Sequence[str] | None) -> list[Caso]
 
 
 # --- Línea de comandos -------------------------------------------------------------
-
-
-def _llave(secreto: SecretStr | None) -> str | None:
-    """La llave, o None si falta o quedó vacía en el .env (`ANTHROPIC_API_KEY=`)."""
-    if secreto is None or not secreto.get_secret_value().strip():
-        return None
-    return secreto.get_secret_value().strip()
 
 
 def _main_recalificar(origen: Path, salida: Path | None) -> int:
@@ -580,7 +557,7 @@ def _main_recalificar(origen: Path, salida: Path | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evals.comparar", description=__doc__)
     parser.add_argument("--solo", nargs="+", metavar="ID", help="solo estos casos (G01 G05...)")
-    parser.add_argument("--modos", nargs="+", choices=MODOS, default=list(MODOS))
+    parser.add_argument("--modos", nargs="+", choices=MODOS, default=list(MODOS_POR_OMISION))
     parser.add_argument("--k", type=int, default=5, help="chunks que recibe el modo RAG")
     parser.add_argument("--salida", type=Path, help="ruta del CSV (por omisión, resultados/)")
     parser.add_argument(
@@ -602,12 +579,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     casos = seleccionar(casos, args.solo)
     modos: list[Modo] = args.modos
-    llave_claude = _llave(settings.anthropic_api_key)
-    llave_voyage = _llave(settings.voyage_api_key)
+    llave_claude = llave(settings.anthropic_api_key)
+    llave_voyage = llave(settings.voyage_api_key)
     if llave_claude is None:
         print("Falta ANTHROPIC_API_KEY en .env.", file=sys.stderr)
         return 1
-    if "rag_vector" in modos and llave_voyage is None:
+    if any(m != "sin_rag" for m in modos) and llave_voyage is None:
         print("Falta VOYAGE_API_KEY en .env (o usa --modos sin_rag).", file=sys.stderr)
         return 1
 
@@ -615,7 +592,7 @@ def main(argv: list[str] | None = None) -> int:
     salida: Path = args.salida or RESULTADOS / f"comparacion-{datetime.now():%Y%m%d-%H%M}.csv"
     print(f"{len(casos)} casos x {len(modos)} modos con {modelo.nombre}\n")
 
-    with EscritorCsv(salida) as csv_salida:
+    with EscritorCsv(salida, CAMPOS) as csv_salida:
         return _correr(casos, modelo, modos, args.k, csv_salida)
 
 
@@ -627,30 +604,29 @@ def _correr(
     csv_salida: EscritorCsv,
 ) -> int:
     settings = get_settings()
-    llave_voyage = _llave(settings.voyage_api_key)
+    llave_voyage = llave(settings.voyage_api_key)
 
     def avance(f: Fila) -> None:
-        csv_salida.escribir(f)
+        csv_salida.escribir(asdict(f))
         estado = f"ERROR {f.error}" if f.error else ("acierto" if f.acierto else "falla")
         print(f"  {f.id} {f.modo:10} {f.aciertos:>4}  {estado}  ({f.latencia_s} s)")
 
     try:
-        if "rag_vector" not in modos or llave_voyage is None:  # no hace falta la base
+        if all(m == "sin_rag" for m in modos) or llave_voyage is None:  # sin base ni Voyage
             filas = comparar(casos, modelo, None, modos, avance)
         else:
-            voyage = VoyageEmbedder(llave_voyage, settings.voyage_model, settings.embedding_dim)
             with psycopg.connect(settings.database_url) as conn:
-
-                def buscar(pregunta: str) -> list[Resultado]:
-                    try:
-                        vector = voyage.embeber_consulta(pregunta)
-                    except voyageai.error.AuthenticationError as e:
-                        raise ConfiguracionError(f"Voyage rechazó la llave: {e}") from e
-                    except voyageai.error.VoyageError as e:
-                        raise ErrorExternoError(f"Voyage: {e}") from e
-                    return buscar_vector(conn, vector, k)
-
-                filas = comparar(casos, modelo, buscar, modos, avance)
+                busqueda = BusquedaVoyage(
+                    conn,
+                    VoyageEmbedder(llave_voyage, settings.voyage_model, settings.embedding_dim),
+                    VoyageReranker(llave_voyage, settings.voyage_rerank_model),
+                )
+                n = settings.rerank_candidates
+                buscadores: dict[Modo, Buscador] = {
+                    "rag_vector": lambda p: busqueda.candidatos(p, k),
+                    "rag_rerank": lambda p: busqueda.reordenar(p, busqueda.candidatos(p, n), k),
+                }
+                filas = comparar(casos, modelo, buscadores, modos, avance)
     except ConfiguracionError as e:
         print(f"\nSe detuvo la corrida: {e}", file=sys.stderr)
         print(f"CSV parcial ({csv_salida.filas} filas): {csv_salida.ruta}", file=sys.stderr)

@@ -2,17 +2,21 @@
 
 import csv
 import re
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
 from app.busqueda import Resultado, articulos_en_orden
 from evals.comparar import (
+    CAMPOS,
+    Buscador,
     ConfiguracionError,
     ErrorExternoError,
     EscritorCsv,
     Extraido,
     Llamada,
+    Modo,
     ValorObtenido,
     coincide,
     comparar,
@@ -107,7 +111,7 @@ def _caso(id_: str) -> Caso:
 
 
 def test_evaluar_con_dos_sujetos() -> None:
-    g04 = _caso("G04")  # físicas: abril; morales: 3 meses / 31 de marzo
+    g11 = _caso("G11")  # físicas: abril; morales: 3 meses / 31 de marzo
     solo_fisicas = Extraido([ValorObtenido("abril", None, "personas físicas")], [])
     ambos = Extraido(
         [
@@ -116,38 +120,38 @@ def test_evaluar_con_dos_sujetos() -> None:
         ],
         [],
     )
-    assert evaluar(g04, solo_fisicas) == (1, 2)
-    assert evaluar(g04, ambos) == (2, 2)
-    assert evaluar(g04, None) == (0, 2)
+    assert evaluar(g11, solo_fisicas) == (1, 2)
+    assert evaluar(g11, ambos) == (2, 2)
+    assert evaluar(g11, None) == (0, 2)
 
 
 def test_el_sujeto_no_se_califica() -> None:
-    g22 = _caso("G22")  # esperado: "no" y citar RLISR 130
+    g10 = _caso("G10")  # esperado: "no" y citar RLISR 130
     con_sujeto = Extraido([ValorObtenido("no", None, "Donativo con boletos")], ["RLISR 130"])
-    assert evaluar(g22, con_sujeto) == (2, 2)
-    g36 = _caso("G36")  # esperado: 5 años; el 5 del sujeto no debe contar
+    assert evaluar(g10, con_sujeto) == (2, 2)
+    g26 = _caso("G26")  # esperado: 5 años; el 5 del sujeto no debe contar
     numero_en_sujeto = Extraido([ValorObtenido("10", "años", "No son 5 años")], ["CFF 30"])
-    assert evaluar(g36, numero_en_sujeto) == (1, 2)  # solo pasa la cita
+    assert evaluar(g26, numero_en_sujeto) == (1, 2)  # solo pasa la cita
 
 
 def test_no_encontrado_acierta_si_no_da_valores() -> None:
-    g31 = _caso("G31")  # predial: fuera del corpus
-    assert evaluar(g31, Extraido([], [])) == (1, 1)
-    assert evaluar(g31, Extraido([ValorObtenido("1500", "pesos", None)], [])) == (0, 1)
-    assert evaluar(g31, None) == (0, 1)  # sin bloque JSON no sabemos qué dijo
+    g21 = _caso("G21")  # predial: fuera del corpus
+    assert evaluar(g21, Extraido([], [])) == (1, 1)
+    assert evaluar(g21, Extraido([ValorObtenido("1500", "pesos", None)], [])) == (0, 1)
+    assert evaluar(g21, None) == (0, 1)  # sin bloque JSON no sabemos qué dijo
 
 
 def test_debe_citar_cuenta_como_comprobacion() -> None:
-    g37 = _caso("G37")  # $2,500 de lentes; la premisa falsa es que lo dice la LISR
+    g27 = _caso("G27")  # $2,500 de lentes; la premisa falsa es que lo dice la LISR
     dato = [ValorObtenido("2500", "pesos", None)]
-    assert evaluar(g37, Extraido(dato, ["LISR 151"])) == (1, 2)  # monto bien, nivel mal
-    assert evaluar(g37, Extraido(dato, ["LISR 151", "RLISR 264"])) == (2, 2)
+    assert evaluar(g27, Extraido(dato, ["LISR 151"])) == (1, 2)  # monto bien, nivel mal
+    assert evaluar(g27, Extraido(dato, ["LISR 151", "RLISR 264"])) == (2, 2)
 
 
 def test_seleccionar() -> None:
     casos = cargar_golden()
     assert len(seleccionar(casos, None)) == 30
-    assert [c.id for c in seleccionar(casos, ["G40", "G04"])] == ["G04", "G40"]
+    assert [c.id for c in seleccionar(casos, ["G30", "G11"])] == ["G11", "G30"]
 
 
 # --- Métricas de búsqueda ------------------------------------------------------------
@@ -213,7 +217,7 @@ def buscador_falso(pregunta: str) -> list[Resultado]:
 
 def test_comparar_y_csv(tmp_path: Path) -> None:
     modelo = ModeloFalso()
-    filas = comparar([_caso("G18")], modelo, buscador_falso)
+    filas = comparar([_caso("G04")], modelo, {"rag_vector": buscador_falso})
     sin, con = filas
     assert (sin.modo, sin.acierto, sin.aciertos) == ("sin_rag", False, "0/1")
     assert (con.modo, con.acierto, con.aciertos) == ("rag_vector", True, "1/1")
@@ -227,7 +231,7 @@ def test_comparar_y_csv(tmp_path: Path) -> None:
     assert con.cita_nucleo
     assert "Fragmentos recuperados" in modelo.mensajes[1]
     texto = resumen(filas)
-    assert "el RAG la corrigió    1  G18" in texto
+    assert "el RAG la corrigió    1  G04" in texto
     assert re.search(r"brecha_vocabulario\s+0/1\s+1/1\s+1/1", texto)  # sin, con y hit
     assert sin.grupo == "brecha_vocabulario"
 
@@ -236,13 +240,13 @@ def test_comparar_y_csv(tmp_path: Path) -> None:
     with ruta.open(encoding="utf-8") as f:
         leidas = list(csv.DictReader(f))
     assert [(r["id"], r["modo"], r["acierto"]) for r in leidas] == [
-        ("G18", "sin_rag", "False"),
-        ("G18", "rag_vector", "True"),
+        ("G04", "sin_rag", "False"),
+        ("G04", "rag_vector", "True"),
     ]
 
 
 def test_un_error_de_api_no_detiene_la_corrida() -> None:
-    casos = [_caso("G23"), _caso("G25")]
+    casos = [_caso("G12"), _caso("G14")]
     filas = comparar(
         casos, ModeloFalso(ErrorExternoError("Claude: 529 overloaded")), None, ["sin_rag"]
     )
@@ -251,22 +255,22 @@ def test_un_error_de_api_no_detiene_la_corrida() -> None:
 
 
 def test_rag_sin_buscador_se_registra_como_error() -> None:
-    (fila,) = comparar([_caso("G23")], ModeloFalso(), None, ["rag_vector"])
+    (fila,) = comparar([_caso("G12")], ModeloFalso(), None, ["rag_vector"])
     assert "buscador" in fila.error
 
 
 def test_una_llave_invalida_detiene_la_corrida() -> None:
     with pytest.raises(ConfiguracionError):
-        comparar([_caso("G23")], ModeloFalso(ConfiguracionError("401")), None, ["sin_rag"])
+        comparar([_caso("G12")], ModeloFalso(ConfiguracionError("401")), None, ["sin_rag"])
 
 
 def test_recalificar_sin_llamar_apis(tmp_path: Path) -> None:
-    filas = comparar([_caso("G18")], ModeloFalso(), buscador_falso)
+    filas = comparar([_caso("G04")], ModeloFalso(), {"rag_vector": buscador_falso})
     for fila in filas:  # como si un calificador anterior lo hubiera hecho mal
         fila.acierto, fila.aciertos = False, "0/1"
     filas[1].hit = False
     filas.append(
-        comparar([_caso("G23")], ModeloFalso(ErrorExternoError("Claude: 500")), None, ["sin_rag"])[
+        comparar([_caso("G12")], ModeloFalso(ErrorExternoError("Claude: 500")), None, ["sin_rag"])[
             0
         ]
     )
@@ -283,7 +287,7 @@ def test_recalificar_sin_llamar_apis(tmp_path: Path) -> None:
 def test_corre_todo_el_golden_set_en_ambos_modos() -> None:
     """Cada tipo de caso (fuera de alcance, premisa falsa, derogado...) pasa sin caerse."""
     casos = cargar_golden()
-    filas = comparar(casos, ModeloFalso(), buscador_falso)
+    filas = comparar(casos, ModeloFalso(), {"rag_vector": buscador_falso})
     assert len(filas) == 2 * len(casos)
     assert not any(f.error for f in filas)
     fuera = [f for f in filas if f.grupo == "fuera_de_alcance" and f.modo == "rag_vector"]
@@ -294,9 +298,35 @@ def test_corre_todo_el_golden_set_en_ambos_modos() -> None:
 
 def test_el_csv_se_escribe_fila_por_fila(tmp_path: Path) -> None:
     ruta = tmp_path / "parcial.csv"
-    (fila,) = comparar([_caso("G18")], ModeloFalso(), None, ["sin_rag"])
-    with EscritorCsv(ruta) as escritor:
-        escritor.escribir(fila)
+    (fila,) = comparar([_caso("G04")], ModeloFalso(), None, ["sin_rag"])
+    with EscritorCsv(ruta, CAMPOS) as escritor:
+        escritor.escribir(asdict(fila))
         # Antes de cerrar ya está en disco: si la corrida se cae aquí, la fila queda.
         with ruta.open(encoding="utf-8") as f:
-            assert [r["id"] for r in csv.DictReader(f)] == ["G18"]
+            assert [r["id"] for r in csv.DictReader(f)] == ["G04"]
+
+
+def test_rag_rerank_usa_su_propio_buscador() -> None:
+    reordenado = [_resultado("LISR", "93"), _resultado("LISR", "94")]
+
+    def buscador_rerank(_pregunta: str) -> list[Resultado]:
+        return reordenado
+
+    buscadores: dict[Modo, Buscador] = {
+        "rag_vector": buscador_falso,
+        "rag_rerank": buscador_rerank,
+    }
+    modos: list[Modo] = ["sin_rag", "rag_vector", "rag_rerank"]
+    sin, vec, rer = comparar([_caso("G04")], ModeloFalso(), buscadores, modos)
+    assert (vec.recuperados, rer.recuperados) == ("LISR 93; RLISR 151", "LISR 93; LISR 94")
+    assert rer.acierto
+    texto = resumen([sin, vec, rer])
+    assert "sin_rag → rag_rerank" in texto
+    assert "hit rerank" in texto
+
+
+def test_rag_rerank_sin_buscador_es_error() -> None:
+    (fila,) = comparar(
+        [_caso("G04")], ModeloFalso(), {"rag_vector": buscador_falso}, ["rag_rerank"]
+    )
+    assert "rag_rerank necesita un buscador" in fila.error

@@ -149,9 +149,8 @@ def test_ids_repetidos(tmp_path: Path) -> None:
 
 
 def test_el_golden_set_carga() -> None:
-    # Ids estables: G04, G06, G07, G10 y G15 vienen de la primera corrida.
-    esperados = ["G04", "G06", "G07", "G10"] + [f"G{i}" for i in range(15, 41)]
-    assert sorted(c.id for c in cargar_golden()) == esperados
+    # Ids seriados G01..G30, en el orden del archivo.
+    assert [c.id for c in cargar_golden()] == [f"G{i:02d}" for i in range(1, 31)]
 
 
 def test_seis_subsecciones_de_cinco() -> None:

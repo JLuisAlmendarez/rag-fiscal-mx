@@ -1,9 +1,13 @@
-"""Búsqueda sobre los chunks. Por ahora solo la vectorial; la híbrida (RRF) viene después."""
+"""Búsqueda sobre los chunks: vectorial y, encima, un reranker que reordena candidatos."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Protocol
 
 import psycopg
+import voyageai
+
+from app.ingest.chunks import texto_para_embedding
 
 type Conexion = psycopg.Connection[tuple[object, ...]]
 
@@ -30,6 +34,7 @@ class Resultado:
     encabezado: str
     texto: str
     similitud: float  # coseno: 1 es idéntico
+    puntaje_rerank: float | None = None  # relevancia según el reranker, si pasó por él
 
     @property
     def referencia(self) -> str:
@@ -70,3 +75,58 @@ def articulos_en_orden(resultados: Sequence[Resultado]) -> list[str]:
     for r in resultados:
         vistos.setdefault(r.referencia, None)
     return list(vistos)
+
+
+# --- Reranker -----------------------------------------------------------------------
+#
+# La búsqueda vectorial compara vectores calculados por separado: es rápida pero burda.
+# El reranker lee la pregunta junto con cada chunk y juzga qué tan bien lo contesta: es
+# más preciso y más caro, así que solo reordena unos cuantos candidatos del vector.
+
+
+class Reordenador(Protocol):
+    def reordenar(self, pregunta: str, resultados: Sequence[Resultado], k: int) -> list[Resultado]:
+        """Los k resultados más relevantes para la pregunta, del más al menos."""
+        ...
+
+
+class _PuntajeRerank(Protocol):
+    @property
+    def index(self) -> int: ...
+    @property
+    def relevance_score(self) -> float: ...
+
+
+class _RespuestaRerank(Protocol):
+    @property
+    def results(self) -> Sequence[_PuntajeRerank]: ...
+    @property
+    def total_tokens(self) -> int: ...
+
+
+class _ClienteRerank(Protocol):
+    def rerank(
+        self, query: str, documents: list[str], model: str, top_k: int | None = None
+    ) -> _RespuestaRerank: ...
+
+
+class VoyageReranker:
+    def __init__(self, api_key: str, modelo: str, cliente: _ClienteRerank | None = None) -> None:
+        # `cliente` se inyecta en los tests; en uso normal es el de Voyage (o Atlas).
+        self._cliente: _ClienteRerank = cliente or voyageai.Client(  # pyright: ignore[reportPrivateImportUsage]
+            api_key=api_key, max_retries=3
+        )
+        self.modelo = modelo
+        self.tokens_usados = 0  # Voyage cobra por los tokens de pregunta + documentos
+
+    def reordenar(self, pregunta: str, resultados: Sequence[Resultado], k: int) -> list[Resultado]:
+        if not resultados:
+            return []
+        # Con el encabezado, el reranker sabe de qué ordenamiento y artículo es el texto.
+        documentos = [texto_para_embedding(r.encabezado, r.texto) for r in resultados]
+        respuesta = self._cliente.rerank(pregunta, documentos, model=self.modelo, top_k=k)
+        self.tokens_usados += respuesta.total_tokens
+        return [
+            replace(resultados[p.index], puntaje_rerank=float(p.relevance_score))
+            for p in respuesta.results
+        ]

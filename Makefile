@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
-        lint format typecheck test test-int check eval-comparar clean
+        lint format typecheck test test-int check eval-comparar eval-busqueda clean
 
 COMPOSE := docker compose
 
@@ -71,8 +71,11 @@ clean: ## Borra cachés locales (no toca .venv ni los datos de Docker)
 
 ## ---------- Evaluación ----------
 
-eval-comparar: ## Claude sin RAG vs con RAG sobre el golden set, a CSV (gasta tokens; ARGS="--solo G01")
+eval-comparar: ## Claude sin RAG vs con RAG sobre el golden set, a CSV (gasta tokens)
 	uv run python -m evals.comparar $(ARGS)
+
+eval-busqueda: ## Solo recuperación: vector vs vector + reranker, a CSV (gasta Voyage, no Claude)
+	uv run python -m evals.busqueda $(ARGS)
 
 ## ---------- Ayuda ----------
 

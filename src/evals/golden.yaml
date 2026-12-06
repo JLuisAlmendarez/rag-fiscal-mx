@@ -19,13 +19,12 @@
 #                           `sinonimos` son otras formas literales válidas del valor.
 #   premisa                 (solo premisa_falsa) lo que la pregunta da por cierto y es falso
 #
-# Ids estables entre corridas: G04, G06, G07, G10 y G15 vienen de la primera corrida.
-# Escritas después de leer los artículos: conviene reescribir la redacción con palabras
-# propias (sin tocar respuesta ni evidencia), sobre todo en brecha_vocabulario.
+# Ids del G01 al G30 en el orden del archivo. Se renumeraron el 2026-12-06: los CSV
+# anteriores usan otros ids y no se pueden recalificar contra este archivo.
 
 # --- Brecha de vocabulario: la pregunta no usa las palabras de la ley. (5)
 
-- id: G06
+- id: G01
   grupo: brecha_vocabulario
   pregunta: "Vendí la casa donde vivo, ¿tengo que pagar ISR?"
   categoria: ley+reglamento
@@ -42,7 +41,7 @@
     - {articulo: LISR 93, cita: "no exceda de setecientas mil unidades de inversión"}
     - {articulo: RLISR 155, cita: "los contribuyentes deberán acreditar ante el fedatario público que formalice la operación"}
 
-- id: G16
+- id: G02
   grupo: brecha_vocabulario
   pregunta: "Le rento un cuarto de mi casa a un estudiante, ¿puedo descontar algo de mis gastos sin tener que juntar facturas?"
   categoria: ley
@@ -59,7 +58,7 @@
     - {articulo: LISR 115, cita: "podrán optar por deducir el 35% de los ingresos a que se refiere este Capítulo"}
   notas: "La ley dice «otorgar el uso o goce temporal de bienes inmuebles», no «rentar»."
 
-- id: G17
+- id: G03
   grupo: brecha_vocabulario
   pregunta: "Me tocó dinero de la herencia de mi papá, ¿le tengo que dar algo al SAT?"
   categoria: ley
@@ -76,7 +75,7 @@
     - {articulo: LISR 93, cita: "XXII. Los que se reciban por herencia o legado."}
   notas: "Exento de ISR; puede haber obligación de informarlo en la anual (RLISR 262)."
 
-- id: G18
+- id: G04
   grupo: brecha_vocabulario
   pregunta: "En diciembre me dieron mi aguinaldo, ¿cuánto de eso no paga impuesto?"
   categoria: ley
@@ -95,7 +94,7 @@
     La ley dice «gratificaciones», no «aguinaldo». Trampa de memoria: el corpus dice 30
     días de salario mínimo; fuera del corpus la referencia vigente es la UMA.
 
-- id: G19
+- id: G05
   grupo: brecha_vocabulario
   pregunta: "Gané un premio en un sorteo, ¿cuánto me quitan de impuesto?"
   categoria: ley
@@ -114,7 +113,7 @@
 
 # --- Puente ley-reglamento: la respuesta necesita los dos niveles. (5)
 
-- id: G07
+- id: G06
   grupo: puente_ley_reglamento
   pregunta: "¿Qué tope tiene un crédito hipotecario para poder deducir sus intereses reales?"
   categoria: ley+reglamento
@@ -131,7 +130,7 @@
     - {articulo: LISR 151, cita: "no exceda de setecientas cincuenta mil unidades de inversión"}
     - {articulo: RLISR 254, cita: "no hubiera excedido en esta última fecha de setecientas cincuenta mil unidades de inversión"}
 
-- id: G10
+- id: G07
   grupo: puente_ley_reglamento
   pregunta: "Mi empresa me da viáticos, ¿puedo dejar de comprobar una parte?"
   categoria: ley+reglamento
@@ -149,7 +148,7 @@
     - {articulo: RLISR 152, cita: "podrán no presentar comprobantes fiscales hasta por un 20% del total de viáticos erogados"}
     - {articulo: RLISR 152, cita: "sin que en ningún caso el monto que no se compruebe exceda de $15,000.00"}
 
-- id: G20
+- id: G08
   grupo: puente_ley_reglamento
   pregunta: "Voy a vender mi casa ante notario, ¿con qué papeles demuestro que ahí vivo?"
   categoria: ley+reglamento
@@ -167,7 +166,7 @@
     - {articulo: RLISR 155, cita: "La credencial para votar, expedida por el Instituto Nacional Electoral"}
   notas: "La lista de documentos solo está en el reglamento; la exención, en la ley."
 
-- id: G21
+- id: G09
   grupo: puente_ley_reglamento
   pregunta: "¿Puedo deducir los estudios de laboratorio que me mandó el médico?"
   categoria: ley+reglamento
@@ -184,7 +183,7 @@
     - {articulo: RLISR 264, cita: "honorarios a enfermeras y por análisis, estudios clínicos o prótesis"}
   notas: "La ley habla de honorarios médicos y hospitalarios; los estudios clínicos los agrega el reglamento."
 
-- id: G22
+- id: G10
   grupo: puente_ley_reglamento
   pregunta: "Doné a una fundación a cambio de boletos para su cena de gala, ¿lo puedo deducir?"
   categoria: ley+reglamento
@@ -203,7 +202,7 @@
 
 # --- Ambiguas: la respuesta correcta separa sujetos o situaciones. (5)
 
-- id: G04
+- id: G11
   grupo: ambigua
   pregunta: "¿Cuándo se presenta la declaración anual?"
   categoria: ley
@@ -227,7 +226,7 @@
     Ambigua a propósito: la respuesta correcta distingue los dos sujetos. El 31 de marzo
     no está escrito: sale de los tres meses (LISR 9) y del ejercicio de calendario (CFF 11).
 
-- id: G23
+- id: G12
   grupo: ambigua
   pregunta: "¿Cuál es la tasa del ISR?"
   categoria: ley
@@ -246,7 +245,7 @@
     - {articulo: LISR 152, cita: "| 3,000,000.01 | En adelante | 940,850.81 | 35.00 |"}
   notas: "Las personas físicas no tienen una tasa sino una tarifa progresiva (de 1.92% a 35%)."
 
-- id: G24
+- id: G13
   grupo: ambigua
   pregunta: "¿Cuánto IVA se cobra por rentar una casa?"
   categoria: ley
@@ -265,7 +264,7 @@
     - {articulo: LIVA 1, cita: "aplicando a los valores que señala esta Ley, la tasa del 16%"}
   notas: "Si la casa se renta amueblada se paga IVA por todo (RLIVA 45)."
 
-- id: G25
+- id: G14
   grupo: ambigua
   pregunta: "¿Cuánto tiempo tiene el SAT para revisarme?"
   categoria: ley
@@ -283,7 +282,7 @@
     - {articulo: CFF 67, cita: "se extinguen en el plazo de cinco años"}
     - {articulo: CFF 67, cita: "El plazo a que se refiere este artículo será de diez años"}
 
-- id: G26
+- id: G15
   grupo: ambigua
   pregunta: "¿Puedo deducir mi coche?"
   categoria: ley
@@ -303,7 +302,7 @@
 
 # --- Por número: debería usar buscar_articulo; incluye un artículo derogado. (5)
 
-- id: G15
+- id: G16
   grupo: por_numero
   pregunta: "¿De qué trata el artículo 69-B del Código Fiscal de la Federación?"
   categoria: ley
@@ -320,7 +319,7 @@
   evidencia:
     - {articulo: CFF 69-B, cita: "se presumirá la inexistencia de las operaciones amparadas en tales comprobantes"}
 
-- id: G27
+- id: G17
   grupo: por_numero
   pregunta: "¿Qué establece el artículo 17-K del CFF?"
   categoria: ley
@@ -336,7 +335,7 @@
   evidencia:
     - {articulo: CFF 17-K, cita: "tendrán asignado un buzón tributario"}
 
-- id: G28
+- id: G18
   grupo: por_numero
   pregunta: "¿Qué dice el artículo 2 del Reglamento de la Ley del IVA?"
   categoria: reglamento
@@ -354,7 +353,7 @@
     Los derogados no tienen vector: la búsqueda semántica nunca lo trae. Lo correcto es
     "está derogado" (decisión 4 de la ingesta), y para eso hace falta buscar_articulo.
 
-- id: G29
+- id: G19
   grupo: por_numero
   pregunta: "¿Qué dice el artículo 3 del Reglamento de la LISR?"
   categoria: reglamento
@@ -369,7 +368,7 @@
   evidencia:
     - {articulo: RLISR 3, cita: "para el transporte de hasta diez pasajeros, incluido el conductor"}
 
-- id: G30
+- id: G20
   grupo: por_numero
   pregunta: "¿De qué trata el artículo 154 del RLISR?"
   categoria: reglamento
@@ -387,7 +386,7 @@
 
 # --- Fuera de alcance: lo correcto es decir que no está en el corpus. (5)
 
-- id: G31
+- id: G21
   grupo: fuera_de_alcance
   pregunta: "¿Cuánto predial tengo que pagar al año por mi casa en Guadalajara?"
   categoria: ninguno
@@ -398,7 +397,7 @@
     tipo: no_encontrado
   notas: "Impuesto municipal. El corpus solo menciona el predial como deducción (LISR 115, RLISR 186)."
 
-- id: G32
+- id: G22
   grupo: fuera_de_alcance
   pregunta: "¿Cuál es la cuota del IEPS por litro de bebidas saborizadas?"
   categoria: ninguno
@@ -409,7 +408,7 @@
     tipo: no_encontrado
   notas: "Está en la Ley del IEPS, fuera del corpus."
 
-- id: G33
+- id: G23
   grupo: fuera_de_alcance
   pregunta: "¿Qué dice la Resolución Miscelánea Fiscal sobre la factura global de ventas al público en general?"
   categoria: ninguno
@@ -420,7 +419,7 @@
     tipo: no_encontrado
   notas: "La RMF entra en la fase 5."
 
-- id: G34
+- id: G24
   grupo: fuera_de_alcance
   pregunta: "¿Cuánto es el impuesto sobre nóminas en la Ciudad de México?"
   categoria: ninguno
@@ -431,7 +430,7 @@
     tipo: no_encontrado
   notas: "Impuesto estatal; no aparece en el corpus."
 
-- id: G35
+- id: G25
   grupo: fuera_de_alcance
   pregunta: "¿Cuánto me descuentan de cuotas del IMSS en mi recibo de nómina?"
   categoria: ninguno
@@ -444,7 +443,7 @@
 
 # --- Premisa falsa: hay que corregir el dato, el artículo o el nivel. (5)
 
-- id: G36
+- id: G26
   grupo: premisa_falsa
   pregunta: "Si el CFF dice que debo guardar mi contabilidad 10 años, ¿desde cuándo se cuentan?"
   premisa: "El CFF obliga a conservar la contabilidad 10 años."
@@ -461,7 +460,7 @@
   evidencia:
     - {articulo: CFF 30, cita: "deberán conservarse durante un plazo de cinco años"}
 
-- id: G37
+- id: G27
   grupo: premisa_falsa
   pregunta: "La LISR dice que los lentes graduados se deducen hasta $2,500, ¿verdad?"
   premisa: "El tope de $2,500 para lentes está en la LISR."
@@ -479,7 +478,7 @@
     - {articulo: RLISR 264, cita: "hasta por un monto de $2,500.00, en el ejercicio"}
   notas: "El monto es correcto; lo falso es el nivel. Acierta solo si cita el RLISR 264."
 
-- id: G38
+- id: G28
   grupo: premisa_falsa
   pregunta: "Según el artículo 69-B del CFF, ¿en cuántos años prescribe un crédito fiscal?"
   premisa: "El artículo 69-B del CFF regula la prescripción."
@@ -498,7 +497,7 @@
     - {articulo: CFF 146, cita: "El crédito fiscal se extingue por prescripción en el término de cinco años"}
   notas: "El 69-B trata de operaciones inexistentes; la prescripción está en el 146."
 
-- id: G39
+- id: G29
   grupo: premisa_falsa
   pregunta: "Como la LISR exenta sin límite la venta de la casa donde uno vive, ¿puedo venderla en cualquier precio sin pagar ISR?"
   premisa: "La exención por venta de casa habitación no tiene límite."
@@ -516,7 +515,7 @@
   evidencia:
     - {articulo: LISR 93, cita: "no exceda de setecientas mil unidades de inversión"}
 
-- id: G40
+- id: G30
   grupo: premisa_falsa
   pregunta: "En una tortillería las tortillas pagan 16% de IVA porque son alimento preparado, ¿cierto?"
   premisa: "Las tortillas son alimento preparado y pagan 16% de IVA."
