@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
-        lint format typecheck test test-int check clean
+        lint format typecheck test test-int check eval-comparar clean
 
 COMPOSE := docker compose
 
@@ -68,6 +68,11 @@ check: ## Todo lo que corre CI: lint, formato, tipos y unit tests
 clean: ## Borra cachés locales (no toca .venv ni los datos de Docker)
 	rm -rf .pytest_cache .ruff_cache
 	find . -type d -name __pycache__ -not -path "./.venv/*" -prune -exec rm -rf {} +
+
+## ---------- Evaluación ----------
+
+eval-comparar: ## Claude sin RAG vs con RAG sobre el golden set, a CSV (gasta tokens; ARGS="--solo G01")
+	uv run python -m evals.comparar $(ARGS)
 
 ## ---------- Ayuda ----------
 

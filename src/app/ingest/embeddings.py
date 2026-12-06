@@ -78,3 +78,14 @@ class VoyageEmbedder:
         )
         self.tokens_usados += r.total_tokens
         return [[float(x) for x in v] for v in r.embeddings]
+
+    def embeber_consulta(self, texto: str) -> list[float]:
+        """El vector de una pregunta. Mismo modelo y dimensión que los documentos."""
+        r = self._cliente.embed(
+            [texto],
+            model=self._modelo,
+            input_type="query",  # Voyage antepone una instrucción de búsqueda distinta
+            output_dimension=self._dimension,
+        )
+        self.tokens_usados += r.total_tokens
+        return [float(x) for x in r.embeddings[0]]

@@ -48,6 +48,18 @@ CI (GitHub Actions) corre ruff, Pyright y los unit tests en cada push y PR, y de
 integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile. Para bloquear merges,
 activa la protección de rama en `main` exigiendo el check `CI`.
 
+## Evaluación
+
+```bash
+make eval-comparar                          # golden set: Claude sin RAG y con RAG (gasta tokens)
+make eval-comparar ARGS="--solo G04 G09"    # solo esos casos
+make eval-comparar ARGS="--modos sin_rag"   # sin Voyage ni base
+```
+
+Cada corrida escribe `resultados/comparacion-AAAAMMDD-HHMM.csv`: una fila por caso y modo,
+con el valor esperado y el obtenido, los artículos citados y, en modo RAG, hit, recall y
+MRR de la búsqueda.
+
 ## Estructura
 
 ```
