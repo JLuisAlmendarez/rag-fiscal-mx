@@ -10,6 +10,7 @@ from app.busqueda import Resultado, articulos_en_orden
 from evals.comparar import (
     ConfiguracionError,
     ErrorExternoError,
+    EscritorCsv,
     Extraido,
     Llamada,
     ValorObtenido,
@@ -161,6 +162,11 @@ def test_metricas_del_ejemplo_de_donativos() -> None:
     assert mrr == 1
 
 
+def test_metricas_sin_nucleo_no_aplican() -> None:
+    # Fuera de alcance: no hay artículo que encontrar, así que no se mide la búsqueda.
+    assert metricas([], ["CFF 1", "LISR 93"]) == (None, None, None)
+
+
 def test_metricas_sin_aciertos_y_en_tercer_lugar() -> None:
     assert metricas(["LIVA 1"], ["CFF 1", "CFF 2"]) == (False, 0.0, 0.0)
     assert metricas(["LIVA 1"], ["CFF 1", "CFF 2", "LIVA 1"])[2] == pytest.approx(1 / 3)
@@ -272,3 +278,25 @@ def test_recalificar_sin_llamar_apis(tmp_path: Path) -> None:
     assert (con.hit, con.recall, con.chunks) == (True, 1.0, 3)
     assert sin.hit is None
     assert con_error.error == "Claude: 500"  # sin respuesta guardada: queda igual
+
+
+def test_corre_todo_el_golden_set_en_ambos_modos() -> None:
+    """Cada tipo de caso (fuera de alcance, premisa falsa, derogado...) pasa sin caerse."""
+    casos = cargar_golden()
+    filas = comparar(casos, ModeloFalso(), buscador_falso)
+    assert len(filas) == 2 * len(casos)
+    assert not any(f.error for f in filas)
+    fuera = [f for f in filas if f.grupo == "fuera_de_alcance" and f.modo == "rag_vector"]
+    assert fuera
+    assert all((f.hit, f.recall, f.mrr) == (None, None, None) for f in fuera)
+    assert "hit@k" in resumen(filas)
+
+
+def test_el_csv_se_escribe_fila_por_fila(tmp_path: Path) -> None:
+    ruta = tmp_path / "parcial.csv"
+    (fila,) = comparar([_caso("G18")], ModeloFalso(), None, ["sin_rag"])
+    with EscritorCsv(ruta) as escritor:
+        escritor.escribir(fila)
+        # Antes de cerrar ya está en disco: si la corrida se cae aquí, la fila queda.
+        with ruta.open(encoding="utf-8") as f:
+            assert [r["id"] for r in csv.DictReader(f)] == ["G18"]

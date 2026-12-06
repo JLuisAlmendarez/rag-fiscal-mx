@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol, Self, cast
 
 import anthropic
 import psycopg
@@ -299,8 +299,16 @@ def evaluar(caso: Caso, extraido: Extraido | None) -> tuple[int, int]:
     return valores + citas, total
 
 
-def metricas(nucleo: Sequence[str], recuperados: Sequence[str]) -> tuple[bool, float, float]:
-    """hit, recall y reciprocal rank del núcleo en una lista de artículos ya sin repetir."""
+def metricas(
+    nucleo: Sequence[str], recuperados: Sequence[str]
+) -> tuple[bool | None, float | None, float | None]:
+    """hit, recall y reciprocal rank del núcleo en una lista de artículos ya sin repetir.
+
+    Sin núcleo (fuera de alcance) no hay nada que encontrar: las tres quedan en None,
+    que en el CSV es una celda vacía y en el resumen no cuenta ni a favor ni en contra.
+    """
+    if not nucleo:
+        return None, None, None
     posiciones = [i for i, r in enumerate(recuperados, start=1) if r in nucleo]
     encontrados = {r for r in recuperados if r in nucleo}
     mrr = 1 / posiciones[0] if posiciones else 0.0
@@ -466,12 +474,33 @@ def recalificar(ruta: Path, casos: Sequence[Caso]) -> list[Fila]:
     return filas
 
 
+class EscritorCsv:
+    """Escribe cada fila en cuanto termina: si la corrida se cae, lo ya pagado no se pierde."""
+
+    def __init__(self, ruta: Path) -> None:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        self.ruta = ruta
+        self.filas = 0
+        self._archivo = ruta.open("w", encoding="utf-8", newline="")
+        self._escritor = csv.DictWriter(self._archivo, fieldnames=[c.name for c in fields(Fila)])
+        self._escritor.writeheader()
+
+    def escribir(self, fila: Fila) -> None:
+        self._escritor.writerow(asdict(fila))
+        self._archivo.flush()  # a disco ya, no al cerrar
+        self.filas += 1
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._archivo.close()
+
+
 def escribir_csv(filas: Sequence[Fila], ruta: Path) -> None:
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    with ruta.open("w", encoding="utf-8", newline="") as f:
-        escritor = csv.DictWriter(f, fieldnames=[c.name for c in fields(Fila)])
-        escritor.writeheader()
-        escritor.writerows(asdict(fila) for fila in filas)
+    with EscritorCsv(ruta) as escritor:
+        for fila in filas:
+            escritor.escribir(fila)
 
 
 def resumen(filas: Sequence[Fila]) -> str:
@@ -488,7 +517,8 @@ def resumen(filas: Sequence[Fila]) -> str:
             f"   errores {sum(bool(f.error) for f in delmodo)}"
         )
         if modo == "rag_vector":
-            linea += f"   hit@k {sum(bool(f.hit) for f in delmodo):2}/{n}"
+            medibles = [f for f in delmodo if f.hit is not None]
+            linea += f"   hit@k {sum(bool(f.hit) for f in medibles):2}/{len(medibles)}"
         lineas.append(linea)
     sin = {f.id: f.acierto for f in filas if f.modo == "sin_rag"}
     con = {f.id: f.acierto for f in filas if f.modo == "rag_vector"}
@@ -585,7 +615,22 @@ def main(argv: list[str] | None = None) -> int:
     salida: Path = args.salida or RESULTADOS / f"comparacion-{datetime.now():%Y%m%d-%H%M}.csv"
     print(f"{len(casos)} casos x {len(modos)} modos con {modelo.nombre}\n")
 
+    with EscritorCsv(salida) as csv_salida:
+        return _correr(casos, modelo, modos, args.k, csv_salida)
+
+
+def _correr(
+    casos: Sequence[Caso],
+    modelo: Modelo,
+    modos: Sequence[Modo],
+    k: int,
+    csv_salida: EscritorCsv,
+) -> int:
+    settings = get_settings()
+    llave_voyage = _llave(settings.voyage_api_key)
+
     def avance(f: Fila) -> None:
+        csv_salida.escribir(f)
         estado = f"ERROR {f.error}" if f.error else ("acierto" if f.acierto else "falla")
         print(f"  {f.id} {f.modo:10} {f.aciertos:>4}  {estado}  ({f.latencia_s} s)")
 
@@ -603,15 +648,15 @@ def main(argv: list[str] | None = None) -> int:
                         raise ConfiguracionError(f"Voyage rechazó la llave: {e}") from e
                     except voyageai.error.VoyageError as e:
                         raise ErrorExternoError(f"Voyage: {e}") from e
-                    return buscar_vector(conn, vector, args.k)
+                    return buscar_vector(conn, vector, k)
 
                 filas = comparar(casos, modelo, buscar, modos, avance)
     except ConfiguracionError as e:
-        print(f"\nSe detuvo la corrida, sin CSV: {e}", file=sys.stderr)
+        print(f"\nSe detuvo la corrida: {e}", file=sys.stderr)
+        print(f"CSV parcial ({csv_salida.filas} filas): {csv_salida.ruta}", file=sys.stderr)
         return 1
 
-    escribir_csv(filas, salida)
-    print(f"\n{resumen(filas)}\n\nCSV: {salida}")
+    print(f"\n{resumen(filas)}\n\nCSV: {csv_salida.ruta}")
     return 0
 
 
