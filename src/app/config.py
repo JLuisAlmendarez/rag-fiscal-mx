@@ -19,7 +19,9 @@ class Settings(BaseSettings):
     # En las fases locales solo Claude; "openai" se agrega al cerrarlas.
     llm_provider: Literal["anthropic"] = "anthropic"
     anthropic_api_key: SecretStr | None = None
-    anthropic_model: str = "claude-sonnet-5-5"
+    # Haiku: en la comparación del 2026-12-06 igualó a Sonnet con RAG (26/30) a 1/17 del costo.
+    # Sonnet sigue disponible con ANTHROPIC_MODEL=claude-sonnet-5-5.
+    anthropic_model: str = "claude-haiku-5-5"
 
     # Embeddings y reranking (Voyage; la llave se crea en MongoDB Atlas)
     voyage_api_key: SecretStr | None = None
@@ -29,7 +31,7 @@ class Settings(BaseSettings):
     # Máximo de tokens que una corrida de la ingesta puede mandar a Voyage (estimado).
     # Una ingesta completa son ~690K; el tope frena un error que embeba de más.
     embedding_tope_tokens: int = 2_000_000
-    rerank_candidates: int = 30  # candidatos de la búsqueda híbrida que entran al reranker
+    rerank_candidates: int = 30  # candidatos de la búsqueda vectorial que entran al reranker
     rerank_top_k: int = 5  # los que recibe el agente
 
     # Chunking: un artículo que pasa de este tamaño se parte (ver app/ingest/chunks.py)
