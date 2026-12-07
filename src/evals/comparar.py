@@ -36,7 +36,12 @@ from typing import Literal, Protocol, cast
 
 import voyageai.error
 
-from app.agente.fabrica import ConfiguracionAgenteError, conectar, crear_agente
+from app.agente.fabrica import (
+    ConfiguracionAgenteError,
+    articulos_leidos,
+    conectar,
+    crear_agente,
+)
 from app.agente.grafo import Estado, estado_inicial, respuesta_final
 from app.agente.prompt import SISTEMA as SISTEMA_PRODUCCION
 from app.busqueda import Resultado, VoyageReranker, articulos_en_orden
@@ -49,11 +54,9 @@ from app.llm import (
     LLMError,
     Mensaje,
     Respuesta,
-    ResultadoHerramienta,
     crear_llm,
 )
 from app.observabilidad import crear_observador
-from app.tools.buscar import referencias
 from evals.comun import (
     RESULTADOS,
     BusquedaVoyage,
@@ -413,16 +416,6 @@ def contexto(resultados: Sequence[Resultado], pregunta: str) -> str:
     return f"Fragmentos recuperados:\n\n{fragmentos}\n\nPregunta: {pregunta}"
 
 
-def leidos(mensajes: Sequence[Mensaje]) -> list[str]:
-    """Los artículos que le devolvieron las herramientas al agente, sin repetir y en orden."""
-    refs: list[str] = []
-    for m in mensajes:
-        for b in m.bloques:
-            if isinstance(b, ResultadoHerramienta) and not b.es_error:
-                refs += referencias(b.contenido)
-    return list(dict.fromkeys(refs))
-
-
 def _llenar_llm(fila: Fila, r: Respuesta) -> None:
     fila.respuesta, fila.costo_usd = r.texto, round(r.costo_usd, 6)
     fila.tokens_entrada, fila.tokens_salida = r.uso.prompt, r.uso.salida
@@ -433,7 +426,7 @@ def _llenar_agente(fila: Fila, caso: Caso, estado: Estado) -> None:
     fila.costo_usd = round(estado["costo_usd"], 6)
     fila.tokens_entrada, fila.tokens_salida = estado["uso"].prompt, estado["uso"].salida
     fila.llamadas, fila.cierre = estado["llamadas"], estado["cierre"] or ""
-    recuperados = leidos(estado["mensajes"])
+    recuperados = articulos_leidos(estado["mensajes"])
     fila.recuperados = "; ".join(recuperados)
     fila.hit, fila.recall, fila.mrr = metricas(caso.articulos.nucleo, recuperados)
 

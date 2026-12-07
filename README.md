@@ -16,7 +16,7 @@ Estado: fases 0 (base) y 1 (ingesta) terminadas; **fase 2** (búsqueda) en curso
 make install    # dependencias + hook de pre-commit
 make env        # crea .env; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
                 # (la de Voyage se crea en MongoDB Atlas)
-make up         # Postgres de la app, Chainlit (http://localhost:8000) y Langfuse
+make up         # Postgres, Chainlit (http://localhost:8000), API (http://localhost:8001/docs) y Langfuse
 make migrate    # aplica migrations/
 make ingest     # PDFs → chunks, vectores (Voyage) y aristas en Postgres
 make usuario U=jluis ROL=admin   # su usuario para entrar a Chainlit (pide la contraseña)
@@ -26,6 +26,16 @@ make usuarios-prueba            # ana, beto y carla con la contraseña «prueba-
 Los usuarios con rol `usuario` tienen límites (`LIMITE_PREGUNTAS_HORA`, 20 por hora, y
 `LIMITE_USD_DIA`, 0.10 USD por día en Ciudad de México); `admin` no. Cada pregunta queda en
 la tabla `consumo` y una pregunta rechazada no llama a Claude.
+
+La API privada usa los mismos usuarios (HTTP Basic), límites y trazas:
+
+```bash
+curl -u jluis http://localhost:8001/query -H 'Content-Type: application/json' \
+     -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?"}'
+```
+
+La respuesta trae `respuesta`, `articulos` (los que leyó el agente), `llamadas`, `costo_usd`,
+`latencia_s` y `conversacion`: mándela en la siguiente pregunta para continuar el hilo.
 
 La ingesta espera los PDFs de diputados.gob.mx con estos nombres: `data/leyes/{CFF,LISR,LIVA}.pdf`
 y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`. Correrla otra vez sin cambios no gasta tokens; las

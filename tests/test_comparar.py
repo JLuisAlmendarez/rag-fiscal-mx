@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import voyageai.error
 
+from app.agente.fabrica import articulos_leidos as leidos
 from app.agente.grafo import Estado
 from app.agente.prompt import DISCLAIMER
 from app.agente.prompt import SISTEMA as SISTEMA_PRODUCCION
@@ -43,7 +44,6 @@ from evals.comparar import (
     escribir_csv,
     evaluar,
     extraer,
-    leidos,
     metricas,
     normalizar_cita,
     recalificar,

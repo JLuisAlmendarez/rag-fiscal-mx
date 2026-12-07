@@ -45,6 +45,24 @@ x-langfuse-depends: &langfuse-depends
   redis:
     condition: service_healthy
 
+# Lo que usan el agente en Chainlit y en la API (sale de .env). Los contenedores no reciben
+# las contraseñas internas de Langfuse ni de los demás servicios, solo las llaves del
+# proyecto para mandar trazas. Dentro de Docker la base es `db:5432` y Langfuse es
+# `langfuse-web:3000`, no localhost.
+x-agente-env: &agente-env
+  DATABASE_URL: postgresql://rag:${APP_DB_PASSWORD}@db:5432/rag
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+  VOYAGE_API_KEY: ${VOYAGE_API_KEY}
+  VOYAGE_MODEL: ${VOYAGE_MODEL:-voyage-4-large}
+  VOYAGE_RERANK_MODEL: ${VOYAGE_RERANK_MODEL:-rerank-3}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+  LANGFUSE_HOST: http://langfuse-web:3000
+  USUARIO_LOCAL: ${USUARIO_LOCAL:-local}
+  LIMITE_PREGUNTAS_HORA: ${LIMITE_PREGUNTAS_HORA:-20}
+  LIMITE_USD_DIA: ${LIMITE_USD_DIA:-0.10}
+
 services:
   # ---------- Aplicación ----------
   db:
@@ -78,30 +96,33 @@ services:
     build: .
     restart: unless-stopped
     command: ["chainlit", "run", "src/ui/chat.py", "--host", "0.0.0.0", "--port", "8000", "--headless"]
-    # Solo las variables que usa el agente (salen de .env): el contenedor no recibe las
-    # contraseñas internas de Langfuse ni de los demás servicios, solo las llaves del
-    # proyecto para mandar trazas. Dentro de Docker la base es `db:5432` y Langfuse es
-    # `langfuse-web:3000`, no localhost.
     environment:
-      DATABASE_URL: postgresql://rag:${APP_DB_PASSWORD}@db:5432/rag
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
-      VOYAGE_API_KEY: ${VOYAGE_API_KEY}
-      VOYAGE_MODEL: ${VOYAGE_MODEL:-voyage-4-large}
-      VOYAGE_RERANK_MODEL: ${VOYAGE_RERANK_MODEL:-rerank-3}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
-      LANGFUSE_HOST: http://langfuse-web:3000
-      USUARIO_LOCAL: ${USUARIO_LOCAL:-local}
+      <<: *agente-env
       # Firma las sesiones del login: sin él Chainlit no arranca con autenticación.
       CHAINLIT_AUTH_SECRET: ${CHAINLIT_AUTH_SECRET}
-      LIMITE_PREGUNTAS_HORA: ${LIMITE_PREGUNTAS_HORA:-20}
-      LIMITE_USD_DIA: ${LIMITE_USD_DIA:-0.10}
     ports:
       - 127.0.0.1:8000:8000
     depends_on:
       db:
         condition: service_healthy
+
+  # API privada: el mismo agente en POST /query (docs en http://localhost:8001/docs).
+  api:
+    build: .
+    restart: unless-stopped
+    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      <<: *agente-env
+    ports:
+      - 127.0.0.1:8001:8001
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/salud')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   # ---------- Langfuse (self-hosted, v4) ----------
   langfuse-web:

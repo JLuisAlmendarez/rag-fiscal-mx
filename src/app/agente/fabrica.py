@@ -4,6 +4,8 @@ La usan la terminal (`python -m app.agente`) y Chainlit, para que los dos corran
 agente.
 """
 
+from collections.abc import Sequence
+
 import psycopg
 
 from app.agente.grafo import Grafo, Limites, construir_grafo, crear_memoria
@@ -11,10 +13,10 @@ from app.agente.prompt import SISTEMA
 from app.busqueda import Conexion, VoyageReranker
 from app.config import Settings
 from app.ingest.embeddings import VoyageEmbedder
-from app.llm import ClienteLLM, crear_llm
+from app.llm import ClienteLLM, Mensaje, ResultadoHerramienta, crear_llm
 from app.observabilidad import LLMObservado, crear_observador, observar_herramienta
 from app.tools.buscar import HERRAMIENTA as BUSCAR
-from app.tools.buscar import Buscador
+from app.tools.buscar import Buscador, referencias
 from app.tools.normas import Normas
 
 
@@ -63,3 +65,17 @@ def crear_agente(
         herramientas = [(h, observar_herramienta(h.nombre, f, observador)) for h, f in herramientas]
     checkpointer = crear_memoria() if memoria else None
     return construir_grafo(cliente, herramientas, sistema, limites, checkpointer)
+
+
+def articulos_leidos(mensajes: Sequence[Mensaje]) -> list[str]:
+    """Los artículos que le devolvieron las herramientas al agente, sin repetir y en orden.
+
+    Sobre el estado final de una pregunta son los de esa pregunta: `preparar` quita del
+    historial los resultados de herramientas de turnos anteriores.
+    """
+    refs: list[str] = []
+    for m in mensajes:
+        for b in m.bloques:
+            if isinstance(b, ResultadoHerramienta) and not b.es_error:
+                refs += referencias(b.contenido)
+    return list(dict.fromkeys(refs))
