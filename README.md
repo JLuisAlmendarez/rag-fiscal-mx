@@ -53,7 +53,7 @@ activa la protección de rama en `main` exigiendo el check `CI`.
 ```bash
 make eval-comparar                          # golden set: rag_rerank y agente (Haiku ~0.10 USD)
 make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
-make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega la memoria del modelo
+make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega lo que Claude sabe sin buscar
 make eval-comparar ARGS="--tope 0.20"       # tope de gasto de la corrida (por omisión, 0.50 USD)
 make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
 ```
@@ -83,10 +83,10 @@ MRR de la búsqueda. Al final imprime los aciertos por modo y por grupo.
 migrations/     SQL numerado (yoyo), con rollback: 001_init = ordenamientos, chunks, referencias;
                 002_derogados_y_externas = artículos derogados y normas fuera del corpus
 data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml (tarifas y fórmulas)
-src/app/        config, migrate, ingest/, llm/, tools/  (graph.py y api.py llegan en la fase 3)
-src/ui/         Chainlit (fase 4)
+src/app/        config, migrate, ingest/, llm/, tools/, agente/ (grafo de LangGraph; api.py llega después)
+src/ui/         Chainlit: el agente en el navegador, con memoria por chat
 src/evals/      golden set verificable (fase 2), comparaciones y DeepEval (fase 3)
 tests/          unit e integración
 ```
 
-Chainlit (fase 4) y DeepEval (fase 3) se agregan con `uv add` al llegar a esas fases.
+DeepEval se agrega con `uv add` al llegar a su tarea.

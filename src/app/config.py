@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     # Una pregunta normal cuesta ~0.003 USD y el peor caso legítimo ~0.03 con Haiku:
     # pasar de aquí es señal de un ciclo o de un contexto que crece sin control.
     tope_pregunta_usd: float = 0.05
+    # Turnos anteriores (pregunta + respuesta final) que recuerda el chat de Chainlit.
+    memoria_turnos: int = 6
     # Por corrida de `make eval-comparar`: el agente con Haiku gasta ~0.10 USD en las 30.
     tope_corrida_usd: float = 0.50
 

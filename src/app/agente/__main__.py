@@ -22,6 +22,8 @@ from app.tools.buscar import referencias
 
 def _paso(nodo: str, cambio: dict[str, object]) -> None:
     """Imprime lo que hizo un nodo a partir de lo que agregó al estado."""
+    if nodo == "preparar":  # sin memoria en la terminal: solo reinicia contadores
+        return
     for m in cast("list[Mensaje]", cambio.get("mensajes", [])):
         for b in m.bloques:
             if isinstance(b, LlamadaHerramienta):

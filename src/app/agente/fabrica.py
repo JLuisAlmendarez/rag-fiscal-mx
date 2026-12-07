@@ -6,7 +6,7 @@ agente.
 
 import psycopg
 
-from app.agente.grafo import Grafo, Limites, construir_grafo
+from app.agente.grafo import Grafo, Limites, construir_grafo, crear_memoria
 from app.agente.prompt import SISTEMA
 from app.busqueda import Conexion, VoyageReranker
 from app.config import Settings
@@ -32,8 +32,13 @@ def crear_agente(
     conn: Conexion,
     llm: ClienteLLM | None = None,
     sistema: str = SISTEMA,
+    *,
+    memoria: bool = False,
 ) -> Grafo:
-    """El agente listo para usar. `sistema` cambia solo en las evals (pide un bloque JSON)."""
+    """El agente listo para usar. `sistema` cambia solo en las evals (pide un bloque JSON).
+
+    `memoria=True` (Chainlit): recuerda los turnos anteriores de cada `thread_id`.
+    """
     secreto = settings.voyage_api_key
     llave_voyage = secreto.get_secret_value().strip() if secreto else ""
     if not llave_voyage:
@@ -45,7 +50,8 @@ def crear_agente(
         candidatos=settings.rerank_candidates,
         k=settings.rerank_top_k,
     )
-    limites = Limites(settings.max_tool_calls, settings.tope_pregunta_usd)
+    limites = Limites(settings.max_tool_calls, settings.tope_pregunta_usd, settings.memoria_turnos)
     # Orden fijo: las definiciones forman parte del prefijo de la caché de prompt.
     herramientas = [(BUSCAR, buscador), *Normas(conn).herramientas()]
-    return construir_grafo(llm or crear_llm(settings), herramientas, sistema, limites)
+    checkpointer = crear_memoria() if memoria else None
+    return construir_grafo(llm or crear_llm(settings), herramientas, sistema, limites, checkpointer)

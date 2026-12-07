@@ -1,8 +1,16 @@
 """El agente como grafo de LangGraph.
 
-    START → agente ─┬─ no pidió herramientas ──────────→ END
-                    ├─ pidió, dentro de los límites ──→ herramientas → agente
-                    └─ pidió, pero pasaría un límite ──→ cerrar → END
+    START → preparar → agente ─┬─ no pidió herramientas ──────────→ END
+                               ├─ pidió, dentro de los límites ──→ herramientas → agente
+                               └─ pidió, pero pasaría un límite ──→ cerrar → END
+
+Memoria (opcional, con checkpointer): el estado de cada hilo (`thread_id`) se guarda al
+terminar la pregunta, y la siguiente llega con la pregunta nueva agregada al historial.
+`preparar` recorta ese historial antes de llamar a Claude: de los turnos anteriores deja
+solo la pregunta y la respuesta final (sin llamadas a herramientas, sus resultados ni el
+razonamiento, que son miles de tokens por turno) y solo los últimos `turnos_memoria`.
+También reinicia los contadores: los límites son por pregunta, no por chat. Sin
+checkpointer (terminal, evals) el historial es solo la pregunta y `preparar` no cambia nada.
 
 Límites por pregunta (la arista condicional los revisa antes de ejecutar nada):
 
@@ -20,16 +28,19 @@ Streaming: los nodos emiten eventos `custom` de LangGraph (`InicioNodo` al empez
 """
 
 import asyncio
-import operator
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Literal, TypedDict, cast
+from typing import Annotated, Literal, Protocol, Self, TypedDict, cast
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from app.llm import (
+    BloqueOpaco,
     ClienteLLM,
     Fin,
     Herramienta,
@@ -56,12 +67,31 @@ MENSAJE_TOPE = (
 )
 
 
+class Sumable(Protocol):
+    def __add__(self, otro: Self, /) -> Self: ...
+
+
+@dataclass(frozen=True)
+class Reemplazar[T]:
+    """Escritura que sustituye el valor de un canal en lugar de sumarse a él."""
+
+    valor: T
+
+
+def acumular[T: Sumable](actual: T, nuevo: "T | Reemplazar[T]") -> T:
+    """Reductor: suma lo nuevo a lo anterior, salvo que llegue `Reemplazar`."""
+    if isinstance(nuevo, Reemplazar):
+        return nuevo.valor
+    return actual + nuevo
+
+
 class Estado(TypedDict):
-    # Cada nodo regresa solo lo nuevo; el reductor (operator.add) lo agrega a lo anterior.
-    mensajes: Annotated[list[Mensaje], operator.add]
-    llamadas: Annotated[int, operator.add]  # llamadas a herramientas en esta pregunta
-    costo_usd: Annotated[float, operator.add]
-    uso: Annotated[Uso, operator.add]
+    # Cada nodo regresa solo lo nuevo; el reductor lo agrega a lo anterior. `preparar`
+    # reemplaza en lugar de sumar al empezar cada pregunta.
+    mensajes: Annotated[list[Mensaje], acumular]
+    llamadas: Annotated[int, acumular]  # llamadas a herramientas en esta pregunta
+    costo_usd: Annotated[float, acumular]
+    uso: Annotated[Uso, acumular]
     cierre: Cierre | None  # sin reductor: el último valor gana
 
 
@@ -95,6 +125,50 @@ class InicioNodo:
 class Limites:
     max_llamadas: int = 5
     tope_usd: float = 0.05
+    turnos_memoria: int = 6  # turnos anteriores que se le mandan a Claude
+
+
+def recortar(mensajes: Sequence[Mensaje], turnos: int) -> list[Mensaje]:
+    """El historial que ve Claude: los últimos `turnos` pares pregunta-respuesta final, sin
+    herramientas ni razonamiento, y al final la pregunta nueva (el último mensaje).
+
+    Un turno sin respuesta final (falló a medias) se descarta: la API necesita que los
+    mensajes alternen entre usuario y asistente.
+    """
+    pares: list[tuple[Mensaje, Mensaje]] = []
+    pregunta: Mensaje | None = None
+    for m in mensajes[:-1]:
+        textos = tuple(b for b in m.bloques if isinstance(b, Texto))
+        solo_texto = textos and all(isinstance(b, Texto | BloqueOpaco) for b in m.bloques)
+        if not solo_texto:
+            continue  # pide herramientas, trae resultados o es el aviso de cierre
+        if m.rol == "usuario":
+            pregunta = Mensaje("usuario", textos)
+        elif pregunta is not None:
+            pares.append((pregunta, Mensaje("asistente", textos)))
+            pregunta = None
+    recientes = pares[-turnos:] if turnos > 0 else []
+    return [*(m for par in recientes for m in par), mensajes[-1]]
+
+
+# Tipos que el checkpointer puede reconstruir al leer un estado guardado. LangGraph pide la
+# lista explícita: reconstruir cualquier clase de un checkpoint sería ejecutar código ajeno.
+TIPOS_GUARDABLES = [
+    ("app.llm.tipos", nombre)
+    for nombre in (
+        "Mensaje",
+        "Texto",
+        "LlamadaHerramienta",
+        "ResultadoHerramienta",
+        "BloqueOpaco",
+        "Uso",
+    )
+] + [("app.agente.grafo", "Reemplazar")]
+
+
+def crear_memoria() -> InMemorySaver:
+    """Checkpointer en memoria del proceso: se pierde al reiniciar (como el chat)."""
+    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=TIPOS_GUARDABLES))
 
 
 def _pedidas(estado: Estado) -> tuple[LlamadaHerramienta, ...]:
@@ -117,8 +191,12 @@ def construir_grafo(
     herramientas: Sequence[tuple[Herramienta, Ejecutor]],
     sistema: str,
     limites: Limites | None = None,
+    memoria: BaseCheckpointSaver[str] | None = None,
 ) -> "Grafo":
-    """El grafo compilado. `herramientas`: cada definición con la función que la ejecuta."""
+    """El grafo compilado. `herramientas`: cada definición con la función que la ejecuta.
+
+    Con `memoria`, quien lo corre pasa `config={"configurable": {"thread_id": ...}}`.
+    """
     limites = limites or Limites()
     definiciones = tuple(h for h, _ in herramientas)  # orden fijo: si cambia, se rompe la caché
     ejecutores = {h.nombre: f for h, f in herramientas}
@@ -139,6 +217,16 @@ def construir_grafo(
                 return evento.respuesta
             escribir(evento)  # FragmentoTexto
         raise LLMError("El stream terminó sin respuesta final.")
+
+    async def preparar(state: Estado) -> dict[str, object]:
+        historial = recortar(state["mensajes"], limites.turnos_memoria)
+        return {
+            "mensajes": Reemplazar(historial),
+            "llamadas": Reemplazar(0),
+            "costo_usd": Reemplazar(0.0),
+            "uso": Reemplazar(Uso()),
+            "cierre": None,
+        }
 
     async def agente(state: Estado) -> dict[str, object]:
         get_stream_writer()(InicioNodo("agente"))
@@ -182,19 +270,21 @@ def construir_grafo(
     g = StateGraph(Estado)
     # LangGraph trae tipos genéricos sin resolver (CachePolicy[Unknown]...): Pyright strict
     # los marca como desconocidos aunque nuestro uso esté tipado.
+    g.add_node("preparar", preparar)  # pyright: ignore[reportUnknownMemberType]
     g.add_node("agente", agente)  # pyright: ignore[reportUnknownMemberType]
     g.add_node("herramientas", herramientas_nodo)  # pyright: ignore[reportUnknownMemberType]
     g.add_node("cerrar", cerrar)  # pyright: ignore[reportUnknownMemberType]
-    g.add_edge(START, "agente")
+    g.add_edge(START, "preparar")
+    g.add_edge("preparar", "agente")
     g.add_conditional_edges(
         "agente", siguiente, {"herramientas": "herramientas", "cerrar": "cerrar", "fin": END}
     )
     g.add_edge("herramientas", "agente")
     g.add_edge("cerrar", END)
     # Respaldo: si la cuenta de llamadas fallara, LangGraph corta el ciclo de todos modos.
-    # Cada vuelta son 2 pasos (agente + herramientas), más el cierre y holgura.
-    compilado = g.compile()  # pyright: ignore[reportUnknownMemberType]
-    return compilado.with_config(recursion_limit=2 * limites.max_llamadas + 6)
+    # Cada vuelta son 2 pasos (agente + herramientas), más preparar, el cierre y holgura.
+    compilado = g.compile(checkpointer=memoria)  # pyright: ignore[reportUnknownMemberType]
+    return compilado.with_config(recursion_limit=2 * limites.max_llamadas + 7)
 
 
 def dibujar_grafo() -> str:

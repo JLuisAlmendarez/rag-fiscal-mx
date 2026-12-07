@@ -12,6 +12,10 @@ Qué se ve por pregunta:
 - La respuesta, en streaming conforme Claude la escribe.
 - Al final: llamadas a herramientas, costo y tiempo de la pregunta.
 
+Memoria: cada chat es un hilo del checkpointer de LangGraph (`thread_id` = la sesión de
+Chainlit). El agente recuerda las preguntas y respuestas de los últimos turnos
+(`MEMORIA_TURNOS`); se pierde al cerrar el chat o reiniciar el servidor.
+
 El archivo no se llama app.py: Chainlit agrega esta carpeta al path y `app.py` taparía el
 paquete `app`.
 """
@@ -61,8 +65,8 @@ def sin_historial() -> BaseDataLayer:
     """Sin capa de datos: Chainlit no guarda historial de chats.
 
     Si no se declara, Chainlit ve DATABASE_URL (que es la base de la app) e intenta guardar
-    ahí sus propias tablas con asyncpg. El historial con memoria llega en la tarea 9, con el
-    checkpointer de LangGraph.
+    ahí sus propias tablas con asyncpg. La memoria del agente no depende de esto: la lleva
+    el checkpointer de LangGraph.
     """
     return cast("BaseDataLayer", None)
 
@@ -72,7 +76,7 @@ async def inicio() -> None:
     settings = get_settings()
     try:
         conn = await cl.make_async(conectar)(settings)
-        grafo = crear_agente(settings, conn)
+        grafo = crear_agente(settings, conn, memoria=True)
     except (ConfiguracionAgenteError, LLMError) as e:
         await cl.Message(content=f"No pude iniciar el agente: {e}").send()
         return
@@ -100,7 +104,14 @@ async def pregunta(mensaje: cl.Message) -> None:
     inicio_pregunta = perf_counter()
     final = estado_inicial(mensaje.content)
     try:
-        flujo = grafo.astream(final, stream_mode=["custom", "updates", "values"])  # pyright: ignore[reportUnknownMemberType]
+        flujo = grafo.astream(  # pyright: ignore[reportUnknownMemberType]
+            final,
+            {"configurable": {"thread_id": cl.context.session.id}},
+            stream_mode=["custom", "updates", "values"],
+            # Se guarda el estado solo al terminar la pregunta: no hace falta un checkpoint
+            # por paso, y si la pregunta falla a medias no queda en el historial.
+            durability="exit",
+        )
         async for modo, datos in flujo:
             if modo == "custom":
                 if isinstance(datos, InicioNodo):
@@ -139,6 +150,8 @@ class Pantalla:
         await self.texto.stream_token(fragmento)
 
     async def cerrar_paso(self, nodo: str, cambio: dict[str, object]) -> None:
+        if nodo == "preparar":  # recorta el historial: no se muestra como paso
+            return
         if self.paso is None:  # no debería pasar: cada nodo avisa al empezar
             await self.abrir_paso(nodo)
         paso = cast("cl.Step", self.paso)

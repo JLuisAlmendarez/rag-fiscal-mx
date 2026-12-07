@@ -9,6 +9,7 @@ import pytest
 
 from app.agente import (
     Estado,
+    Grafo,
     InicioNodo,
     Limites,
     construir_grafo,
@@ -16,8 +17,17 @@ from app.agente import (
     estado_inicial,
     respuesta_final,
 )
-from app.agente.grafo import AVISO_NO_EJECUTADA, MENSAJE_TOPE
+from app.agente.grafo import (
+    AVISO_NO_EJECUTADA,
+    INSTRUCCION_CIERRE,
+    MENSAJE_TOPE,
+    Reemplazar,
+    acumular,
+    crear_memoria,
+    recortar,
+)
 from app.llm import (
+    BloqueOpaco,
     Evento,
     Fin,
     FragmentoTexto,
@@ -216,7 +226,8 @@ def test_otros_errores_detienen_la_pregunta() -> None:
 def test_la_forma_del_grafo() -> None:
     grafo = construir_grafo(LLMFalso([]), [(BUSCAR, BuscarFalso())], "sistema")
     dibujo = grafo.get_graph()
-    assert set(dibujo.nodes) == {"__start__", "agente", "herramientas", "cerrar", "__end__"}
+    nodos = {"__start__", "preparar", "agente", "herramientas", "cerrar", "__end__"}
+    assert set(dibujo.nodes) == nodos
 
 
 def test_eventos_de_streaming() -> None:
@@ -238,3 +249,125 @@ def test_dibujo_mermaid() -> None:
     dibujo = dibujar_grafo()
     for nodo in ("agente", "herramientas", "cerrar"):
         assert nodo in dibujo
+
+
+# --- Memoria ------------------------------------------------------------------------
+
+
+def test_acumular_suma_o_reemplaza() -> None:
+    assert acumular(2, 3) == 5
+    assert acumular(2, Reemplazar(0)) == 0
+    assert acumular(Uso(1, 0, 0, 1), Uso(1, 0, 0, 1)) == Uso(2, 0, 0, 2)
+    assert acumular([1], Reemplazar([9])) == [9]
+
+
+def _asistente(*bloques: object) -> Mensaje:
+    return Mensaje("asistente", cast("tuple[Texto, ...]", bloques))
+
+
+def test_recortar_deja_solo_preguntas_y_respuestas_finales() -> None:
+    llamada = LlamadaHerramienta("t1", "buscar", {"consulta": "x"})
+    historial = [
+        Mensaje.usuario("P1"),
+        _asistente(Texto("Busco."), llamada),  # pide herramientas: fuera
+        Mensaje.resultados([ResultadoHerramienta("t1", "[LISR 1] mucho texto")]),  # fuera
+        _asistente(BloqueOpaco("anthropic", {"type": "thinking"}), Texto("R1")),  # sin razonar
+        Mensaje.usuario("P2"),  # falló a medias: sin respuesta final, se descarta
+        Mensaje.usuario("P3"),
+        _asistente(llamada),
+        Mensaje("usuario", (ResultadoHerramienta("t1", "no", True), Texto(INSTRUCCION_CIERRE))),
+        _asistente(Texto("R3")),
+        Mensaje.usuario("P4"),  # la pregunta nueva
+    ]
+    assert recortar(historial, 6) == [
+        Mensaje.usuario("P1"),
+        _asistente(Texto("R1")),
+        Mensaje.usuario("P3"),
+        _asistente(Texto("R3")),
+        Mensaje.usuario("P4"),
+    ]
+    assert recortar(historial, 1) == [
+        Mensaje.usuario("P3"),
+        _asistente(Texto("R3")),
+        Mensaje.usuario("P4"),
+    ]
+    assert recortar(historial, 0) == [Mensaje.usuario("P4")]
+    assert recortar([Mensaje.usuario("P")], 6) == [Mensaje.usuario("P")]
+
+
+def _chat(grafo: Grafo, *preguntas: str) -> list[Estado]:
+    """Varias preguntas en el mismo hilo, como en Chainlit."""
+
+    # El config va literal en la llamada para que Pyright lo lea como RunnableConfig sin
+    # importar langchain_core (lo trae LangGraph por dentro; no es dependencia nuestra).
+    async def correr_todas() -> list[Estado]:
+        finales: list[Estado] = []
+        for p in preguntas:
+            final = await grafo.ainvoke(  # pyright: ignore[reportUnknownMemberType]
+                estado_inicial(p), {"configurable": {"thread_id": "chat-1"}}, durability="exit"
+            )
+            finales.append(cast("Estado", final))
+        return finales
+
+    return asyncio.run(correr_todas())
+
+
+def test_la_memoria_recuerda_turnos_sin_herramientas_y_limites_por_pregunta() -> None:
+    llm = LLMFalso([pide("a"), texto("R1", 0.01), pide("b"), texto("R2", 0.01)])
+    buscar = BuscarFalso()
+    grafo = construir_grafo(
+        llm, [(BUSCAR, buscar)], "sistema", Limites(max_llamadas=1), crear_memoria()
+    )
+    primera, segunda = _chat(grafo, "P1", "P2")
+
+    # Lo que vio Claude en la primera llamada de la segunda pregunta: el turno anterior sin
+    # herramientas, y la pregunta nueva.
+    vistos, _ = llm.llamadas[2]
+    assert vistos == [Mensaje.usuario("P1"), _asistente(Texto("R1")), Mensaje.usuario("P2")]
+    assert respuesta_final(segunda) == "R2"
+    # Con max_llamadas=1, la segunda pregunta no se cerró por límite: los contadores
+    # empezaron de cero.
+    assert (primera["llamadas"], segunda["llamadas"]) == (1, 1)
+    assert segunda["cierre"] is None
+    assert segunda["costo_usd"] == pytest.approx(0.011)  # solo la segunda pregunta
+    assert buscar.consultas == ["a", "b"]
+
+
+def test_la_memoria_respeta_turnos_memoria() -> None:
+    llm = LLMFalso([texto("R1"), texto("R2"), texto("R3")])
+    limites = Limites(turnos_memoria=1)
+    grafo = construir_grafo(llm, [(BUSCAR, BuscarFalso())], "sistema", limites, crear_memoria())
+    _chat(grafo, "P1", "P2", "P3")
+    vistos, _ = llm.llamadas[2]
+    assert vistos == [Mensaje.usuario("P2"), _asistente(Texto("R2")), Mensaje.usuario("P3")]
+
+
+def test_hilos_distintos_no_se_mezclan() -> None:
+    llm = LLMFalso([texto("R1"), texto("R2")])
+    grafo = construir_grafo(llm, [(BUSCAR, BuscarFalso())], "sistema", None, crear_memoria())
+
+    async def dos_chats() -> None:
+        for hilo, p in (("a", "P1"), ("b", "P2")):
+            await grafo.ainvoke(estado_inicial(p), {"configurable": {"thread_id": hilo}})  # pyright: ignore[reportUnknownMemberType]
+
+    asyncio.run(dos_chats())
+    assert llm.llamadas[1][0] == [Mensaje.usuario("P2")]
+
+
+def test_el_checkpointer_guarda_nuestros_tipos_sin_avisos(caplog: pytest.LogCaptureFixture) -> None:
+    # Cada tipo que va en el estado debe estar en TIPOS_GUARDABLES: si falta, LangGraph avisa
+    # hoy y lo bloqueará en una versión futura.
+    serde = crear_memoria().serde
+    estado = [
+        _asistente(
+            Texto("t"),
+            LlamadaHerramienta("1", "buscar", {"consulta": "x"}),
+            BloqueOpaco("anthropic", {"type": "thinking"}),
+        ),
+        Mensaje.resultados([ResultadoHerramienta("1", "r")]),
+        Uso(1, 2, 3, 4),
+        Reemplazar(0),
+    ]
+    leido = serde.loads_typed(serde.dumps_typed(estado))
+    assert "unregistered" not in caplog.text
+    assert leido[2] == Uso(1, 2, 3, 4)
