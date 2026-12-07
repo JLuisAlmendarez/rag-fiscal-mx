@@ -84,8 +84,12 @@ services:
       timeout: 3s
       retries: 10
 
+  # Chainlit, la API y migrate usan la misma imagen: solo `ui` la construye y los demás la
+  # reutilizan. Con `build: .` en los tres, Docker exportaba y desempacaba una copia por
+  # servicio (minutos de más cada vez que cambian las dependencias).
   migrate:
-    build: .
+    image: rag-fiscal-mx:local
+    pull_policy: never  # es local: nunca se busca en un registro
     command: ["python", "-m", "app.migrate"]
     environment:
       DATABASE_URL: postgresql://rag:${APP_DB_PASSWORD}@db:5432/rag
@@ -96,6 +100,7 @@ services:
 
   ui:
     build: .
+    image: rag-fiscal-mx:local
     restart: unless-stopped
     command: ["chainlit", "run", "src/ui/chat.py", "--host", "0.0.0.0", "--port", "8000", "--headless"]
     environment:
@@ -110,7 +115,8 @@ services:
 
   # API privada: el mismo agente en POST /query (docs en http://localhost:8001/docs).
   api:
-    build: .
+    image: rag-fiscal-mx:local
+    pull_policy: never
     restart: unless-stopped
     command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8001"]
     environment:
