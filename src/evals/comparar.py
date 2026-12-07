@@ -106,6 +106,9 @@ SISTEMA_AGENTE = (
     '- Si no encontraste la respuesta o la pregunta está fuera de tu alcance, deja "valores" '
     "vacío, aunque en el texto hayas explicado algo relacionado.\n"
     '- Si la respuesta es que algo está exento, pon "exento" en valor, no "no".\n'
+    "- Las cantidades (montos, límites, plazos, tasas) van siempre en su propio valor, con "
+    'su unidad, nunca solo dentro de "sujeto": si algo está exento hasta cierto monto, '
+    "ese monto también va como valor.\n"
 )
 
 

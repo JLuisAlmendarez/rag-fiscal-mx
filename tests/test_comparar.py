@@ -352,6 +352,7 @@ def test_el_prompt_del_agente_es_el_de_produccion_mas_el_formato() -> None:
     assert "Después de la línea del aviso, agrega SIEMPRE un bloque ```json" in SISTEMA_AGENTE
     assert 'deja "valores" vacío, aunque en el texto' in SISTEMA_AGENTE
     assert 'pon "exento" en valor' in SISTEMA_AGENTE
+    assert 'nunca solo dentro de "sujeto"' in SISTEMA_AGENTE  # G01
 
 
 def test_un_error_de_api_no_detiene_la_corrida() -> None:
