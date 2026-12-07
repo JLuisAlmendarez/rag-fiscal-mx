@@ -71,7 +71,7 @@ clean: ## Borra cachés locales (no toca .venv ni los datos de Docker)
 
 ## ---------- Evaluación ----------
 
-eval-comparar: ## Claude sin RAG vs con RAG sobre el golden set, a CSV (gasta tokens)
+eval-comparar: ## Golden set: rag_rerank vs agente, a CSV (gasta tokens; tope 0.50 USD)
 	uv run python -m evals.comparar $(ARGS)
 
 eval-busqueda: ## Solo recuperación: vector vs vector + reranker, a CSV (gasta Voyage, no Claude)

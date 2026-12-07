@@ -1,42 +1,62 @@
-"""Claude sin RAG frente a Claude con RAG sobre el golden set; los resultados van a un CSV.
+"""El golden set contra el sistema, en hasta tres modos; los resultados van a un CSV.
 
 Uso: `make eval-comparar` o `uv run python -m evals.comparar [--solo G01 G05] [--modos ...]`.
 
-Cada caso se contesta en dos modos:
+- `sin_rag`: solo la pregunta. Mide lo que el modelo sabe de memoria (opcional).
+- `rag_rerank`: la pregunta más los k chunks que deja el reranker de los N primeros del
+  vector. Es la línea base de la fase 2: una sola llamada, sin herramientas.
+- `agente`: el grafo de LangGraph con sus herramientas, su prompt y sus límites, como en
+  Chainlit. Al prompt se le agrega solo el formato JSON para calificar.
 
-- `sin_rag`: solo la pregunta. Mide lo que el modelo sabe de memoria.
-- `rag_vector`: la pregunta más los k chunks de la búsqueda vectorial. Mide el sistema.
-- `rag_rerank`: igual, pero los k chunks salen de reordenar con el reranker los N primeros
-  del vector (opcional: `--modos sin_rag rag_vector rag_rerank`).
+Por omisión corre `rag_rerank` y `agente`: la línea base se mide en la misma corrida, con
+el mismo modelo, para que la comparación sea justa.
 
 La respuesta termina en un bloque JSON con los valores y los artículos citados; los
 valores se comparan con los del golden set sin otro LLM de juez (ver `coincide`).
-Gasta tokens: unas 2 llamadas a Claude y 1 a Voyage por caso.
+
+Gasto: el tope de la corrida (`TOPE_CORRIDA_USD`, 0.50 USD) detiene la corrida antes de
+empezar un caso si ya se alcanzó; se puede pasar como mucho por lo de una pregunta. Solo
+cuenta Claude: Voyage no entra en la cuenta.
 """
 
 import argparse
+import asyncio
 import csv
 import json
 import re
 import sys
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 from typing import Literal, Protocol, cast
 
-import anthropic
-import psycopg
+import voyageai.error
 
+from app.agente.fabrica import ConfiguracionAgenteError, conectar, crear_agente
+from app.agente.grafo import Estado, estado_inicial, respuesta_final
+from app.agente.prompt import SISTEMA as SISTEMA_PRODUCCION
 from app.busqueda import Resultado, VoyageReranker, articulos_en_orden
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.ingest.articulos import normalizar_articulo
 from app.ingest.embeddings import VoyageEmbedder
+from app.llm import (
+    ClienteLLM,
+    ConfiguracionLLMError,
+    LLMError,
+    Mensaje,
+    Respuesta,
+    ResultadoHerramienta,
+    crear_llm,
+)
+from app.tools.buscar import referencias
 from evals.comun import (
     RESULTADOS,
     BusquedaVoyage,
+    Conexion,
     ConfiguracionError,
     ErrorExternoError,
     EscritorCsv,
@@ -44,16 +64,21 @@ from evals.comun import (
 )
 from evals.golden import GRUPOS, Caso, Valor, cargar_golden
 
-type Modo = Literal["sin_rag", "rag_vector", "rag_rerank"]
-MODOS: tuple[Modo, ...] = ("sin_rag", "rag_vector", "rag_rerank")
-MODOS_POR_OMISION: tuple[Modo, ...] = ("sin_rag", "rag_vector")
+type Modo = Literal["sin_rag", "rag_rerank", "agente"]
+MODOS: tuple[Modo, ...] = ("sin_rag", "rag_rerank", "agente")
+MODOS_POR_OMISION: tuple[Modo, ...] = ("rag_rerank", "agente")
 
-SISTEMA = """\
+# Los modos sin herramientas: el texto es el mismo de la fase 2, para que sus números se
+# puedan comparar con los de entonces.
+INTRO = """\
 Eres un asistente experto en derecho fiscal federal mexicano: Código Fiscal de la \
 Federación (CFF), Ley del Impuesto sobre la Renta (LISR), Ley del Impuesto al Valor \
 Agregado (LIVA) y sus reglamentos (RCFF, RLISR, RLIVA). Contesta en español, en uno o dos \
 párrafos breves, a la pregunta de una persona.
 
+"""
+
+FORMATO = """\
 Al final agrega SIEMPRE un bloque ```json con exactamente este formato:
 {"valores": [{"sujeto": null, "valor": "...", "unidad": "..."}], "articulos": ["LISR 151"]}
 
@@ -67,55 +92,69 @@ caso y di en "sujeto" a quién aplica.
 "RLISR 264", "CFF 17-H").
 """
 
+SISTEMA = INTRO + FORMATO
+
 INSTRUCCION_RAG = """
 Responde solo con base en los fragmentos que acompañan la pregunta. Si no contienen la \
 respuesta, dilo y deja "valores" vacío.
 """
 
+# El agente usa su prompt de producción; lo único que cambia es el bloque para calificar.
+SISTEMA_AGENTE = (
+    f"{SISTEMA_PRODUCCION}\n# Formato para la evaluación\n\n"
+    f"Después de la línea del aviso, {FORMATO.removeprefix('Al final ')}"
+    '- Si no encontraste la respuesta, deja "valores" vacío.\n'
+)
 
-# --- El modelo y la búsqueda (inyectables, para probar sin red) ---------------------
+
+# --- El modelo, la búsqueda y el agente (inyectables, para probar sin red) ----------
+
+
+class Chat(Protocol):
+    """Lo único que usan los modos sin herramientas de un `ClienteLLM`."""
+
+    async def chat(self, *, sistema: str, mensajes: Sequence[Mensaje]) -> Respuesta: ...
+
+
+type Buscador = Callable[[str], list[Resultado]]  # síncrono: Voyage y Postgres
+type Agente = Callable[[str], Awaitable[Estado]]
 
 
 @dataclass(frozen=True)
-class Llamada:
-    texto: str
-    tokens_entrada: int
-    tokens_salida: int
+class Recursos:
+    """Lo que usan los modos: el LLM (todos), el buscador (rag_rerank) y el agente."""
+
+    llm: Chat
+    modelo: str  # para la columna del CSV
+    buscar: Buscador | None = None
+    agente: Agente | None = None
 
 
-class Modelo(Protocol):
-    nombre: str
+class TopeCorridaError(Exception):
+    """El gasto de la corrida alcanzó el tope: se detiene con lo que ya se corrió."""
 
-    def responder(self, sistema: str, mensaje: str) -> Llamada: ...
+    def __init__(self, filas: list["Fila"], tope_usd: float) -> None:
+        gastado = sum(f.costo_usd for f in filas)
+        super().__init__(f"se gastaron {gastado:.4f} USD; el tope de la corrida es {tope_usd:g}")
+        self.filas = filas
 
 
-type Buscador = Callable[[str], list[Resultado]]
+@contextmanager
+def _errores() -> Generator[None]:
+    """Traduce los errores de Claude y de Voyage a los dos de la corrida."""
+    try:
+        yield
+    except (ConfiguracionLLMError, ConfiguracionAgenteError) as e:
+        raise ConfiguracionError(str(e)) from e
+    except voyageai.error.AuthenticationError as e:
+        raise ConfiguracionError(f"Voyage rechazó la llave: {e}") from e
+    except LLMError as e:
+        raise ErrorExternoError(f"Claude: {e}") from e
 
 
-class ClaudeModelo:
-    def __init__(self, api_key: str, modelo: str, max_tokens: int = 8000) -> None:
-        self._cliente = anthropic.Anthropic(api_key=api_key, max_retries=3)
-        self.nombre = modelo
-        # Holgado: si el modelo razona antes de contestar, esos tokens también cuentan.
-        self._max_tokens = max_tokens
-
-    def responder(self, sistema: str, mensaje: str) -> Llamada:
-        try:
-            r = self._cliente.messages.create(
-                model=self.nombre,
-                max_tokens=self._max_tokens,
-                system=sistema,
-                messages=[{"role": "user", "content": mensaje}],
-            )
-        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
-            raise ConfiguracionError(f"Claude rechazó la llave: {e}") from e
-        except anthropic.NotFoundError as e:
-            raise ConfiguracionError(f"¿Existe el modelo {self.nombre!r}? {e}") from e
-        except anthropic.APIError as e:
-            raise ErrorExternoError(f"Claude: {e}") from e
-        # La respuesta puede traer bloques de razonamiento: solo cuenta el texto.
-        texto = "".join(b.text for b in r.content if b.type == "text")
-        return Llamada(texto, r.usage.input_tokens, r.usage.output_tokens)
+async def _chat(llm: Chat, sistema: str, mensaje: str) -> Respuesta:
+    with _errores():
+        return await llm.chat(sistema=sistema, mensajes=[Mensaje.usuario(mensaje)])
 
 
 # --- Lo que contestó: el bloque JSON del final --------------------------------------
@@ -332,13 +371,16 @@ class Fila:
     acierto: bool = False  # todos los valores esperados aparecen
     articulos_citados: str = ""
     cita_nucleo: bool = False  # citó al menos un artículo del núcleo
-    chunks: int | None = None  # chunks que recibió el modelo (modo RAG)
-    recuperados: str = ""  # artículos de esos chunks, sin repetir, en orden
+    chunks: int | None = None  # chunks que recibió el modelo (rag_rerank)
+    recuperados: str = ""  # artículos que leyó el modelo, sin repetir, en orden
     hit: bool | None = None
     recall: float | None = None
     mrr: float | None = None
-    tokens_entrada: int = 0
+    llamadas: int | None = None  # llamadas a herramientas (agente)
+    cierre: str = ""  # por qué cerró el agente antes de tiempo, si cerró
+    tokens_entrada: int = 0  # todo el prompt: normal + caché escrita + caché leída
     tokens_salida: int = 0
+    costo_usd: float = 0.0
     latencia_s: float = 0.0
     modelo: str = ""
     error: str = ""
@@ -364,7 +406,32 @@ def contexto(resultados: Sequence[Resultado], pregunta: str) -> str:
     return f"Fragmentos recuperados:\n\n{fragmentos}\n\nPregunta: {pregunta}"
 
 
-def ejecutar(caso: Caso, modo: Modo, modelo: Modelo, buscar: Buscador | None) -> Fila:
+def leidos(mensajes: Sequence[Mensaje]) -> list[str]:
+    """Los artículos que le devolvieron las herramientas al agente, sin repetir y en orden."""
+    refs: list[str] = []
+    for m in mensajes:
+        for b in m.bloques:
+            if isinstance(b, ResultadoHerramienta) and not b.es_error:
+                refs += referencias(b.contenido)
+    return list(dict.fromkeys(refs))
+
+
+def _llenar_llm(fila: Fila, r: Respuesta) -> None:
+    fila.respuesta, fila.costo_usd = r.texto, round(r.costo_usd, 6)
+    fila.tokens_entrada, fila.tokens_salida = r.uso.prompt, r.uso.salida
+
+
+def _llenar_agente(fila: Fila, caso: Caso, estado: Estado) -> None:
+    fila.respuesta = respuesta_final(estado)
+    fila.costo_usd = round(estado["costo_usd"], 6)
+    fila.tokens_entrada, fila.tokens_salida = estado["uso"].prompt, estado["uso"].salida
+    fila.llamadas, fila.cierre = estado["llamadas"], estado["cierre"] or ""
+    recuperados = leidos(estado["mensajes"])
+    fila.recuperados = "; ".join(recuperados)
+    fila.hit, fila.recall, fila.mrr = metricas(caso.articulos.nucleo, recuperados)
+
+
+async def ejecutar(caso: Caso, modo: Modo, recursos: Recursos) -> Fila:
     fila = Fila(
         id=caso.id,
         grupo=caso.grupo,
@@ -373,29 +440,33 @@ def ejecutar(caso: Caso, modo: Modo, modelo: Modelo, buscar: Buscador | None) ->
         tipo=caso.respuesta.tipo,
         modo=modo,
         esperado=_esperado(caso),
-        modelo=modelo.nombre,
+        modelo=recursos.modelo,
     )
+    llm, buscar, agente = recursos.llm, recursos.buscar, recursos.agente
     inicio = perf_counter()
     try:
-        if modo != "sin_rag":
+        if modo == "agente":
+            if agente is None:
+                raise ErrorExternoError("agente necesita el grafo armado")
+            with _errores():
+                estado = await agente(caso.pregunta)
+            _llenar_agente(fila, caso, estado)
+        elif modo == "rag_rerank":
             if buscar is None:
                 raise ErrorExternoError(f"{modo} necesita un buscador")
-            resultados = buscar(caso.pregunta)
+            resultados = await asyncio.to_thread(buscar, caso.pregunta)
             recuperados = articulos_en_orden(resultados)
             fila.chunks, fila.recuperados = len(resultados), "; ".join(recuperados)
             fila.hit, fila.recall, fila.mrr = metricas(caso.articulos.nucleo, recuperados)
-            llamada = modelo.responder(
-                SISTEMA + INSTRUCCION_RAG, contexto(resultados, caso.pregunta)
-            )
+            mensaje = contexto(resultados, caso.pregunta)
+            _llenar_llm(fila, await _chat(llm, SISTEMA + INSTRUCCION_RAG, mensaje))
         else:
-            llamada = modelo.responder(SISTEMA, caso.pregunta)
+            _llenar_llm(fila, await _chat(llm, SISTEMA, caso.pregunta))
     except ErrorExternoError as e:
         fila.error = str(e)
         fila.latencia_s = round(perf_counter() - inicio, 2)
         return fila
     fila.latencia_s = round(perf_counter() - inicio, 2)
-    fila.tokens_entrada, fila.tokens_salida = llamada.tokens_entrada, llamada.tokens_salida
-    fila.respuesta = llamada.texto
     calificar(fila, caso)
     return fila
 
@@ -415,35 +486,64 @@ def calificar(fila: Fila, caso: Caso) -> None:
     fila.aciertos, fila.acierto = f"{encontrados}/{total}", encontrados == total
 
 
-def comparar(
+async def comparar(
     casos: Sequence[Caso],
-    modelo: Modelo,
-    buscadores: Mapping[Modo, Buscador] | None = None,
+    recursos: Recursos,
+    *,
     modos: Sequence[Modo] = MODOS_POR_OMISION,
     avance: Callable[[Fila], None] | None = None,
+    tope_usd: float | None = None,
 ) -> list[Fila]:
-    """Cada caso en cada modo. `buscadores` da el buscador de cada modo con RAG."""
+    """Cada caso en cada modo, uno tras otro.
+
+    Antes de cada caso revisa el gasto: si ya alcanzó `tope_usd`, lanza `TopeCorridaError`
+    con las filas que alcanzó a correr.
+    """
     filas: list[Fila] = []
     for caso in casos:
         for modo in modos:
-            fila = ejecutar(caso, modo, modelo, (buscadores or {}).get(modo))
+            if tope_usd is not None and gasto(filas) >= tope_usd:
+                raise TopeCorridaError(filas, tope_usd)
+            fila = await ejecutar(caso, modo, recursos)
             filas.append(fila)
             if avance:
                 avance(fila)
     return filas
 
 
+def gasto(filas: Sequence[Fila]) -> float:
+    return sum(f.costo_usd for f in filas)
+
+
+def _entero(crudo: str) -> int | None:
+    return None if crudo == "" else int(crudo)
+
+
+def _real(crudo: str) -> float | None:
+    return None if crudo == "" else float(crudo)
+
+
+# Cómo leer cada celda que no es texto. Los CSVs de la fase 2 no traen `llamadas`,
+# `cierre` ni `costo_usd`: la celda vacía queda en su valor neutro.
+_DESDE_CSV: dict[str, Callable[[str], object]] = {
+    "acierto": lambda c: c == "True",
+    "cita_nucleo": lambda c: c == "True",
+    "hit": lambda c: None if c == "" else c == "True",
+    "chunks": _entero,
+    "llamadas": _entero,
+    "recall": _real,
+    "mrr": _real,
+    "tokens_entrada": lambda c: _entero(c) or 0,
+    "tokens_salida": lambda c: _entero(c) or 0,
+    "costo_usd": lambda c: _real(c) or 0.0,
+    "latencia_s": lambda c: _real(c) or 0.0,
+}
+
+
 def _desde_csv(campo: str, crudo: str) -> object:
     """Convierte una celda del CSV al tipo de su campo en `Fila`."""
-    if campo in {"acierto", "cita_nucleo"}:
-        return crudo == "True"
-    if campo == "hit":
-        return None if crudo == "" else crudo == "True"
-    if campo in {"chunks", "tokens_entrada", "tokens_salida"}:
-        return None if crudo == "" else int(crudo)
-    if campo in {"recall", "mrr", "latencia_s"}:
-        return None if crudo == "" else float(crudo)
-    return crudo
+    convertir = _DESDE_CSV.get(campo)
+    return convertir(crudo) if convertir else crudo
 
 
 def recalificar(ruta: Path, casos: Sequence[Caso]) -> list[Fila]:
@@ -460,7 +560,7 @@ def recalificar(ruta: Path, casos: Sequence[Caso]) -> list[Fila]:
             caso = por_id.get(crudo["id"])
             if caso is None:
                 continue  # el caso ya no está en el golden set
-            datos = {c.name: _desde_csv(c.name, crudo.get(c.name, "")) for c in fields(Fila)}
+            datos = {c.name: _desde_csv(c.name, crudo.get(c.name) or "") for c in fields(Fila)}
             fila = Fila(**datos)  # pyright: ignore[reportArgumentType]
             fila.esperado = _esperado(caso)
             fila.grupo = caso.grupo  # los CSVs viejos no la traen
@@ -484,8 +584,16 @@ def escribir_csv(filas: Sequence[Fila], ruta: Path) -> None:
             escritor.escribir(asdict(fila))
 
 
+# Cada par compara el segundo modo contra el primero, caso por caso.
+PARES: tuple[tuple[Modo, Modo], ...] = (
+    ("sin_rag", "rag_rerank"),
+    ("sin_rag", "agente"),
+    ("rag_rerank", "agente"),
+)
+
+
 def resumen(filas: Sequence[Fila]) -> str:
-    """Aciertos por modo y, para cada modo con RAG, qué cambió respecto a sin RAG."""
+    """Aciertos y gasto por modo, qué cambió entre cada par de modos y el detalle por grupo."""
     lineas: list[str] = []
     for modo in MODOS:
         delmodo = [f for f in filas if f.modo == modo]
@@ -493,34 +601,39 @@ def resumen(filas: Sequence[Fila]) -> str:
             continue
         n = len(delmodo)
         linea = (
-            f"{modo:11} aciertos {sum(f.acierto for f in delmodo):2}/{n}"
+            f"{modo:10} aciertos {sum(f.acierto for f in delmodo):2}/{n}"
             f"   cita del núcleo {sum(f.cita_nucleo for f in delmodo):2}/{n}"
             f"   errores {sum(bool(f.error) for f in delmodo)}"
         )
         if medibles := [f for f in delmodo if f.hit is not None]:
-            linea += f"   hit@k {sum(bool(f.hit) for f in medibles):2}/{len(medibles)}"
+            linea += f"   hit {sum(bool(f.hit) for f in medibles):2}/{len(medibles)}"
+        linea += f"   {gasto(delmodo):.4f} USD"
+        if modo == "agente":
+            llamadas = sum(f.llamadas or 0 for f in delmodo)
+            cierres = sum(bool(f.cierre) for f in delmodo)
+            linea += f"   {llamadas / n:.1f} llamadas/pregunta   cierres {cierres}"
         lineas.append(linea)
-    sin = {f.id: f.acierto for f in filas if f.modo == "sin_rag"}
-    for modo in MODOS[1:]:
-        con = {f.id: f.acierto for f in filas if f.modo == modo}
-        if comunes := sorted(sin.keys() & con.keys()):
+    for antes, despues in PARES:
+        a = {f.id: f.acierto for f in filas if f.modo == antes}
+        d = {f.id: f.acierto for f in filas if f.modo == despues}
+        if comunes := sorted(a.keys() & d.keys()):
             grupos = {
-                "el RAG la corrigió": [i for i in comunes if not sin[i] and con[i]],
-                "acierta en los dos": [i for i in comunes if sin[i] and con[i]],
-                "falla en los dos": [i for i in comunes if not sin[i] and not con[i]],
-                "el RAG la empeoró": [i for i in comunes if sin[i] and not con[i]],
+                f"{despues} la corrigió": [i for i in comunes if not a[i] and d[i]],
+                "acierta en los dos": [i for i in comunes if a[i] and d[i]],
+                "falla en los dos": [i for i in comunes if not a[i] and not d[i]],
+                f"{despues} la empeoró": [i for i in comunes if a[i] and not d[i]],
             }
-            lineas += ["", f"sin_rag → {modo}"]
-            lineas += [f"{g:20} {len(ids):2}  {' '.join(ids)}" for g, ids in grupos.items()]
-    lineas += ["", *_por_grupo(filas)]
+            lineas += ["", f"{antes} → {despues}"]
+            lineas += [f"{g:24} {len(ids):2}  {' '.join(ids)}" for g, ids in grupos.items()]
+    lineas += ["", *_por_grupo(filas), "", f"Gasto de la corrida: {gasto(filas):.4f} USD"]
     return "\n".join(lineas)
 
 
 def _por_grupo(filas: Sequence[Fila]) -> list[str]:
-    """Una línea por grupo: aciertos en cada modo y hit de cada modo con RAG."""
+    """Una línea por grupo: aciertos en cada modo y hit de cada modo que busca."""
     modos = [m for m in MODOS if any(f.modo == m for f in filas)]
-    con_rag = [m for m in modos if m != "sin_rag"]
-    titulos = [*modos, *(f"hit {m.removeprefix('rag_')}" for m in con_rag)]
+    con_busqueda = [m for m in modos if m != "sin_rag"]
+    titulos = [*modos, *(f"hit {m.removeprefix('rag_')}" for m in con_busqueda)]
     lineas = [f"{'grupo':22} " + "  ".join(f"{t:>11}" for t in titulos)]
     for grupo in GRUPOS:
         del_grupo = [f for f in filas if f.grupo == grupo]
@@ -530,7 +643,7 @@ def _por_grupo(filas: Sequence[Fila]) -> list[str]:
         for modo in modos:
             f_modo = [f for f in del_grupo if f.modo == modo]
             celdas.append(f"{sum(f.acierto for f in f_modo)}/{len(f_modo)}")
-        for modo in con_rag:
+        for modo in con_busqueda:
             medibles = [f for f in del_grupo if f.modo == modo and f.hit is not None]
             total = len(medibles)
             celdas.append(f"{sum(bool(f.hit) for f in medibles)}/{total}" if total else "-")
@@ -555,10 +668,20 @@ def _main_recalificar(origen: Path, salida: Path | None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    settings = get_settings()
     parser = argparse.ArgumentParser(prog="python -m evals.comparar", description=__doc__)
     parser.add_argument("--solo", nargs="+", metavar="ID", help="solo estos casos (G01 G05...)")
     parser.add_argument("--modos", nargs="+", choices=MODOS, default=list(MODOS_POR_OMISION))
-    parser.add_argument("--k", type=int, default=5, help="chunks que recibe el modo RAG")
+    parser.add_argument(
+        "--k", type=int, default=settings.rerank_top_k, help="chunks que recibe rag_rerank"
+    )
+    parser.add_argument(
+        "--tope",
+        type=float,
+        default=settings.tope_corrida_usd,
+        metavar="USD",
+        help="gasto máximo de la corrida en Claude",
+    )
     parser.add_argument("--salida", type=Path, help="ruta del CSV (por omisión, resultados/)")
     parser.add_argument(
         "--recalificar",
@@ -571,62 +694,72 @@ def main(argv: list[str] | None = None) -> int:
     if args.recalificar:
         return _main_recalificar(args.recalificar, args.salida)
 
-    settings = get_settings()
-
     casos = cargar_golden()
     if args.solo and (faltan := set(args.solo) - {c.id for c in casos}):
         print(f"No existen en el golden set: {sorted(faltan)}", file=sys.stderr)
         return 1
     casos = seleccionar(casos, args.solo)
     modos: list[Modo] = args.modos
-    llave_claude = llave(settings.anthropic_api_key)
-    llave_voyage = llave(settings.voyage_api_key)
-    if llave_claude is None:
+    if llave(settings.anthropic_api_key) is None:
         print("Falta ANTHROPIC_API_KEY en .env.", file=sys.stderr)
         return 1
-    if any(m != "sin_rag" for m in modos) and llave_voyage is None:
+    if any(m != "sin_rag" for m in modos) and llave(settings.voyage_api_key) is None:
         print("Falta VOYAGE_API_KEY en .env (o usa --modos sin_rag).", file=sys.stderr)
         return 1
 
-    modelo = ClaudeModelo(llave_claude, settings.anthropic_model)
     salida: Path = args.salida or RESULTADOS / f"comparacion-{datetime.now():%Y%m%d-%H%M}.csv"
-    print(f"{len(casos)} casos x {len(modos)} modos con {modelo.nombre}\n")
-
+    print(
+        f"{len(casos)} casos x {len(modos)} modos con {settings.anthropic_model}"
+        f" (tope {args.tope:.2f} USD)\n"
+    )
     with EscritorCsv(salida, CAMPOS) as csv_salida:
-        return _correr(casos, modelo, modos, args.k, csv_salida)
+        corrida = Corrida(casos, modos, args.k, args.tope)
+        return asyncio.run(_correr(corrida, settings, csv_salida))
 
 
-def _correr(
-    casos: Sequence[Caso],
-    modelo: Modelo,
-    modos: Sequence[Modo],
-    k: int,
-    csv_salida: EscritorCsv,
-) -> int:
-    settings = get_settings()
-    llave_voyage = llave(settings.voyage_api_key)
+@dataclass(frozen=True)
+class Corrida:
+    casos: Sequence[Caso]
+    modos: Sequence[Modo]
+    k: int  # chunks de rag_rerank
+    tope_usd: float
+
+
+async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv) -> int:
+    casos, modos = corrida.casos, corrida.modos
+    modelo = settings.anthropic_model
 
     def avance(f: Fila) -> None:
         csv_salida.escribir(asdict(f))
         estado = f"ERROR {f.error}" if f.error else ("acierto" if f.acierto else "falla")
-        print(f"  {f.id} {f.modo:10} {f.aciertos:>4}  {estado}  ({f.latencia_s} s)")
+        print(
+            f"  {f.id} {f.modo:10} {f.aciertos:>4}  {estado}"
+            f"  ({f.latencia_s} s, {f.costo_usd:.4f} USD)"
+        )
+
+    async def correr(recursos: Recursos) -> list[Fila]:
+        return await comparar(
+            casos, recursos, modos=modos, avance=avance, tope_usd=corrida.tope_usd
+        )
 
     try:
-        if all(m == "sin_rag" for m in modos) or llave_voyage is None:  # sin base ni Voyage
-            filas = comparar(casos, modelo, None, modos, avance)
+        with _errores():
+            llm = crear_llm(settings)
+        if all(m == "sin_rag" for m in modos):  # sin base ni Voyage
+            filas = await correr(Recursos(llm, modelo))
         else:
-            with psycopg.connect(settings.database_url) as conn:
-                busqueda = BusquedaVoyage(
-                    conn,
-                    VoyageEmbedder(llave_voyage, settings.voyage_model, settings.embedding_dim),
-                    VoyageReranker(llave_voyage, settings.voyage_rerank_model),
+            with conectar(settings) as conn:
+                recursos = Recursos(
+                    llm,
+                    modelo,
+                    buscar=_buscador(settings, conn, corrida.k),
+                    agente=_agente(settings, conn, llm) if "agente" in modos else None,
                 )
-                n = settings.rerank_candidates
-                buscadores: dict[Modo, Buscador] = {
-                    "rag_vector": lambda p: busqueda.candidatos(p, k),
-                    "rag_rerank": lambda p: busqueda.reordenar(p, busqueda.candidatos(p, n), k),
-                }
-                filas = comparar(casos, modelo, buscadores, modos, avance)
+                filas = await correr(recursos)
+    except TopeCorridaError as e:
+        print(f"\nSe detuvo la corrida: {e}.\n\n{resumen(e.filas)}", file=sys.stderr)
+        print(f"\nCSV parcial ({csv_salida.filas} filas): {csv_salida.ruta}", file=sys.stderr)
+        return 1
     except ConfiguracionError as e:
         print(f"\nSe detuvo la corrida: {e}", file=sys.stderr)
         print(f"CSV parcial ({csv_salida.filas} filas): {csv_salida.ruta}", file=sys.stderr)
@@ -634,6 +767,28 @@ def _correr(
 
     print(f"\n{resumen(filas)}\n\nCSV: {csv_salida.ruta}")
     return 0
+
+
+def _buscador(settings: Settings, conn: Conexion, k: int) -> Buscador:
+    llave_voyage = llave(settings.voyage_api_key) or ""
+    busqueda = BusquedaVoyage(
+        conn,
+        VoyageEmbedder(llave_voyage, settings.voyage_model, settings.embedding_dim),
+        VoyageReranker(llave_voyage, settings.voyage_rerank_model),
+    )
+    n = settings.rerank_candidates
+    return lambda p: busqueda.reordenar(p, busqueda.candidatos(p, n), k)
+
+
+def _agente(settings: Settings, conn: Conexion, llm: ClienteLLM) -> Agente:
+    with _errores():
+        grafo = crear_agente(settings, conn, llm, SISTEMA_AGENTE)
+
+    async def agente(pregunta: str) -> Estado:
+        final = await grafo.ainvoke(estado_inicial(pregunta))  # pyright: ignore[reportUnknownMemberType]
+        return cast("Estado", final)
+
+    return agente
 
 
 if __name__ == "__main__":

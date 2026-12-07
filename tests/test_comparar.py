@@ -1,28 +1,47 @@
-"""La comparación sin RAG / con RAG, con un modelo y un buscador falsos (sin red)."""
+"""La comparación sin RAG / rag_rerank / agente, con LLM, buscador y agente falsos (sin red)."""
 
+import asyncio
 import csv
 import re
+from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+import voyageai.error
 
+from app.agente.grafo import Estado
+from app.agente.prompt import DISCLAIMER
+from app.agente.prompt import SISTEMA as SISTEMA_PRODUCCION
 from app.busqueda import Resultado, articulos_en_orden
+from app.llm import (
+    ConfiguracionLLMError,
+    ExternoLLMError,
+    LlamadaHerramienta,
+    Mensaje,
+    Respuesta,
+    ResultadoHerramienta,
+    Texto,
+    Uso,
+)
 from evals.comparar import (
     CAMPOS,
-    Buscador,
+    SISTEMA_AGENTE,
+    Agente,
     ConfiguracionError,
-    ErrorExternoError,
     EscritorCsv,
     Extraido,
-    Llamada,
+    Fila,
     Modo,
+    Recursos,
+    TopeCorridaError,
     ValorObtenido,
     coincide,
     comparar,
     escribir_csv,
     evaluar,
     extraer,
+    leidos,
     metricas,
     normalizar_cita,
     recalificar,
@@ -191,36 +210,88 @@ def test_un_articulo_partido_cuenta_una_vez() -> None:
 
 # --- La corrida completa, con falsos -----------------------------------------------
 
+COSTO = 0.001  # lo que cuesta cada respuesta falsa del LLM
 
-class ModeloFalso:
+
+def _json(unidad: str, articulos: str = '"LISR 93"') -> str:
+    valores = f'[{{"valor": "30", "unidad": "{unidad}"}}]'
+    return f'```json\n{{"valores": {valores}, "articulos": [{articulos}]}}\n```'
+
+
+def _respuesta(texto: str, costo: float = COSTO) -> Respuesta:
+    return Respuesta(
+        Mensaje("asistente", (Texto(texto),)), "fin", Uso(100, 0, 0, 50), costo, "falso"
+    )
+
+
+class LLMFalso:
     """Sin RAG contesta 30 UMA (memoria); con RAG contesta lo que dice el corpus."""
-
-    nombre = "falso"
 
     def __init__(self, falla: Exception | None = None) -> None:
         self.falla = falla
         self.mensajes: list[str] = []
 
-    def responder(self, sistema: str, mensaje: str) -> Llamada:
+    async def chat(self, *, sistema: str, mensajes: Sequence[Mensaje]) -> Respuesta:
         if self.falla:
             raise self.falla
-        self.mensajes.append(mensaje)
-        unidad = "días de salario mínimo" if "Fragmentos recuperados" in mensaje else "UMA"
-        valores = f'[{{"valor": "30", "unidad": "{unidad}"}}]'
-        texto = f'Respuesta.\n```json\n{{"valores": {valores}, "articulos": ["LISR 93"]}}\n```'
-        return Llamada(texto, 100, 50)
+        (texto,) = (b.texto for b in mensajes[-1].bloques if isinstance(b, Texto))
+        self.mensajes.append(texto)
+        unidad = "días de salario mínimo" if "Fragmentos recuperados" in texto else "UMA"
+        return _respuesta(f"Respuesta.\n{_json(unidad)}")
 
 
 def buscador_falso(pregunta: str) -> list[Resultado]:
     return [_resultado("LISR", "93"), _resultado("RLISR", "151"), _resultado("LISR", "93", 1)]
 
 
+def agente_falso(falla: Exception | None = None) -> Agente:
+    """Busca, le falla una herramienta, lee LISR 93 y contesta con el bloque JSON."""
+
+    async def agente(pregunta: str) -> Estado:
+        if falla:
+            raise falla
+        pedidas = (
+            LlamadaHerramienta("1", "buscar", {"consulta": pregunta}),
+            LlamadaHerramienta("2", "buscar_articulo", {"ordenamiento": "LISR"}),
+        )
+        resultados = Mensaje.resultados(
+            [
+                ResultadoHerramienta("1", "[LISR 93] (ley) Artículo 93\n…\n\n---\n\n[CFF 1] (ley)"),
+                ResultadoHerramienta("2", "[RLISR 9] (reglamento) no debería contar", True),
+            ]
+        )
+        final = f"Respuesta.\n{DISCLAIMER}\n{_json('días de salario mínimo')}"
+        return {
+            "mensajes": [
+                Mensaje.usuario(pregunta),
+                Mensaje("asistente", pedidas),
+                resultados,
+                Mensaje("asistente", (Texto(final),)),
+            ],
+            "llamadas": 2,
+            "costo_usd": 0.004,
+            "uso": Uso(3000, 1000, 2000, 200),
+            "cierre": None,
+        }
+
+    return agente
+
+
+def correr(
+    casos: Sequence[Caso],
+    recursos: Recursos,
+    modos: Sequence[Modo] = ("sin_rag", "rag_rerank"),
+    tope_usd: float | None = None,
+) -> list[Fila]:
+    return asyncio.run(comparar(casos, recursos, modos=modos, tope_usd=tope_usd))
+
+
 def test_comparar_y_csv(tmp_path: Path) -> None:
-    modelo = ModeloFalso()
-    filas = comparar([_caso("G04")], modelo, {"rag_vector": buscador_falso})
+    llm = LLMFalso()
+    filas = correr([_caso("G04")], Recursos(llm, "falso", buscar=buscador_falso))
     sin, con = filas
     assert (sin.modo, sin.acierto, sin.aciertos) == ("sin_rag", False, "0/1")
-    assert (con.modo, con.acierto, con.aciertos) == ("rag_vector", True, "1/1")
+    assert (con.modo, con.acierto, con.aciertos) == ("rag_rerank", True, "1/1")
     assert sin.hit is None  # sin RAG no hay búsqueda que medir
     assert (con.hit, con.recall, con.mrr, con.recuperados) == (
         True,
@@ -229,104 +300,171 @@ def test_comparar_y_csv(tmp_path: Path) -> None:
         "LISR 93; RLISR 151",
     )
     assert con.cita_nucleo
-    assert "Fragmentos recuperados" in modelo.mensajes[1]
+    assert (con.costo_usd, con.tokens_entrada, con.tokens_salida) == (COSTO, 100, 50)
+    assert "Fragmentos recuperados" in llm.mensajes[1]
     texto = resumen(filas)
-    assert "el RAG la corrigió    1  G04" in texto
+    assert re.search(r"rag_rerank la corrigió\s+1  G04", texto)
     assert re.search(r"brecha_vocabulario\s+0/1\s+1/1\s+1/1", texto)  # sin, con y hit
+    assert "Gasto de la corrida: 0.0020 USD" in texto
     assert sin.grupo == "brecha_vocabulario"
 
     ruta = tmp_path / "r" / "comparacion.csv"
     escribir_csv(filas, ruta)
     with ruta.open(encoding="utf-8") as f:
         leidas = list(csv.DictReader(f))
-    assert [(r["id"], r["modo"], r["acierto"]) for r in leidas] == [
-        ("G04", "sin_rag", "False"),
-        ("G04", "rag_vector", "True"),
+    assert [(r["id"], r["modo"], r["acierto"], r["costo_usd"]) for r in leidas] == [
+        ("G04", "sin_rag", "False", "0.001"),
+        ("G04", "rag_rerank", "True", "0.001"),
     ]
+
+
+def test_modo_agente() -> None:
+    recursos = Recursos(LLMFalso(), "falso", buscar=buscador_falso, agente=agente_falso())
+    rer, age = correr([_caso("G04")], recursos, ["rag_rerank", "agente"])
+    assert (age.modo, age.acierto, age.cita_nucleo, age.error) == ("agente", True, True, "")
+    # Lo que leyó: sin repetir, en orden, y sin la herramienta que falló.
+    assert age.recuperados == "LISR 93; CFF 1"
+    assert (age.hit, age.mrr, age.chunks) == (True, 1.0, None)
+    assert (age.llamadas, age.cierre, age.costo_usd) == (2, "", 0.004)
+    assert (age.tokens_entrada, age.tokens_salida) == (6000, 200)  # todo el prompt
+    texto = resumen([rer, age])
+    assert "rag_rerank → agente" in texto
+    assert re.search(r"acierta en los dos\s+1  G04", texto)
+    assert "2.0 llamadas/pregunta   cierres 0" in texto
+    assert "hit agente" in texto
+
+
+def test_leidos_sin_errores_ni_repetidos() -> None:
+    mensajes = [
+        Mensaje.resultados(
+            [
+                ResultadoHerramienta("1", "[LISR 27] (ley) x\n\n---\n\n[LISR 93] (ley) y"),
+                ResultadoHerramienta("2", "[CFF 1] (ley) no cuenta", es_error=True),
+            ]
+        ),
+        Mensaje.resultados([ResultadoHerramienta("3", "[LISR 93] (ley) DEROGADO\nz")]),
+    ]
+    assert leidos(mensajes) == ["LISR 27", "LISR 93"]
+
+
+def test_el_prompt_del_agente_es_el_de_produccion_mas_el_formato() -> None:
+    assert SISTEMA_AGENTE.startswith(SISTEMA_PRODUCCION)
+    assert "Después de la línea del aviso, agrega SIEMPRE un bloque ```json" in SISTEMA_AGENTE
+    assert 'deja "valores" vacío' in SISTEMA_AGENTE
 
 
 def test_un_error_de_api_no_detiene_la_corrida() -> None:
     casos = [_caso("G12"), _caso("G14")]
-    filas = comparar(
-        casos, ModeloFalso(ErrorExternoError("Claude: 529 overloaded")), None, ["sin_rag"]
+    recursos = Recursos(
+        LLMFalso(ExternoLLMError("529 overloaded")),
+        "falso",
+        agente=agente_falso(ExternoLLMError("500")),
     )
-    assert len(filas) == len(casos)
+    filas = correr(casos, recursos, ["sin_rag", "agente"])
+    assert len(filas) == 2 * len(casos)
     assert all(f.error.startswith("Claude:") and not f.acierto for f in filas)
 
 
-def test_rag_sin_buscador_se_registra_como_error() -> None:
-    (fila,) = comparar([_caso("G12")], ModeloFalso(), None, ["rag_vector"])
-    assert "buscador" in fila.error
+def test_sin_buscador_o_sin_agente_se_registra_como_error() -> None:
+    rer, age = correr([_caso("G12")], Recursos(LLMFalso(), "falso"), ["rag_rerank", "agente"])
+    assert "rag_rerank necesita un buscador" in rer.error
+    assert "agente necesita" in age.error
 
 
-def test_una_llave_invalida_detiene_la_corrida() -> None:
+@pytest.mark.parametrize(
+    "recursos",
+    [
+        Recursos(LLMFalso(ConfiguracionLLMError("401")), "falso"),
+        Recursos(LLMFalso(), "falso", agente=agente_falso(ConfiguracionLLMError("402"))),
+        Recursos(
+            LLMFalso(),
+            "falso",
+            agente=agente_falso(voyageai.error.AuthenticationError("llave inválida")),
+        ),
+    ],
+)
+def test_una_llave_invalida_detiene_la_corrida(recursos: Recursos) -> None:
+    modos: list[Modo] = ["agente"] if recursos.agente else ["sin_rag"]
     with pytest.raises(ConfiguracionError):
-        comparar([_caso("G12")], ModeloFalso(ConfiguracionError("401")), None, ["sin_rag"])
+        correr([_caso("G12")], recursos, modos)
+
+
+def test_el_tope_detiene_la_corrida_antes_del_siguiente_caso() -> None:
+    casos = [_caso("G04"), _caso("G12"), _caso("G14")]
+    recursos = Recursos(LLMFalso(), "falso", buscar=buscador_falso)
+    with pytest.raises(TopeCorridaError) as e:
+        correr(casos, recursos, tope_usd=2.5 * COSTO)
+    # Corre mientras lo gastado no llega al tope: 0, 1 y 2 milésimas; con 3 se detiene.
+    assert [(f.id, f.modo) for f in e.value.filas] == [
+        ("G04", "sin_rag"),
+        ("G04", "rag_rerank"),
+        ("G12", "sin_rag"),
+    ]
+    assert str(e.value) == "se gastaron 0.0030 USD; el tope de la corrida es 0.0025"
+    assert len(correr(casos, recursos, tope_usd=1.0)) == 6
 
 
 def test_recalificar_sin_llamar_apis(tmp_path: Path) -> None:
-    filas = comparar([_caso("G04")], ModeloFalso(), {"rag_vector": buscador_falso})
+    recursos = Recursos(LLMFalso(), "falso", buscar=buscador_falso, agente=agente_falso())
+    filas = correr([_caso("G04")], recursos, ["sin_rag", "rag_rerank", "agente"])
     for fila in filas:  # como si un calificador anterior lo hubiera hecho mal
         fila.acierto, fila.aciertos = False, "0/1"
     filas[1].hit = False
-    filas.append(
-        comparar([_caso("G12")], ModeloFalso(ErrorExternoError("Claude: 500")), None, ["sin_rag"])[
-            0
-        ]
-    )
+    con_falla = Recursos(LLMFalso(ExternoLLMError("500")), "falso")
+    filas += correr([_caso("G12")], con_falla, ["sin_rag"])
     ruta = tmp_path / "corrida.csv"
     escribir_csv(filas, ruta)
 
-    sin, con, con_error = recalificar(ruta, cargar_golden())
-    assert (sin.aciertos, con.aciertos) == ("0/1", "1/1")
-    assert (con.hit, con.recall, con.chunks) == (True, 1.0, 3)
+    sin, con, age, con_error = recalificar(ruta, cargar_golden())
+    assert (sin.aciertos, con.aciertos, age.aciertos) == ("0/1", "1/1", "1/1")
+    assert (con.hit, con.recall, con.chunks, con.costo_usd) == (True, 1.0, 3, COSTO)
+    assert (age.llamadas, age.recuperados, age.hit) == (2, "LISR 93; CFF 1", True)
     assert sin.hit is None
     assert con_error.error == "Claude: 500"  # sin respuesta guardada: queda igual
 
 
-def test_corre_todo_el_golden_set_en_ambos_modos() -> None:
+def test_recalificar_un_csv_de_la_fase_2(tmp_path: Path) -> None:
+    """Los CSVs viejos no traen llamadas, cierre ni costo: quedan en su valor neutro."""
+    ruta = tmp_path / "viejo.csv"
+    viejos = ["id", "modo", "chunks", "recuperados", "tokens_entrada", "respuesta"]
+    with ruta.open("w", encoding="utf-8", newline="") as f:
+        escritor = csv.DictWriter(f, fieldnames=viejos)
+        escritor.writeheader()
+        escritor.writerow(
+            {
+                "id": "G04",
+                "modo": "rag_vector",
+                "chunks": "5",
+                "recuperados": "LISR 93",
+                "tokens_entrada": "900",
+                "respuesta": _json("días de salario mínimo"),
+            }
+        )
+    (fila,) = recalificar(ruta, cargar_golden())
+    assert (fila.acierto, fila.chunks, fila.tokens_entrada) == (True, 5, 900)
+    assert (fila.costo_usd, fila.llamadas, fila.cierre, fila.latencia_s) == (0.0, None, "", 0.0)
+    assert "rag_vector" not in resumen([fila])  # el modo ya no existe: no se resume
+
+
+def test_corre_todo_el_golden_set_en_los_tres_modos() -> None:
     """Cada tipo de caso (fuera de alcance, premisa falsa, derogado...) pasa sin caerse."""
     casos = cargar_golden()
-    filas = comparar(casos, ModeloFalso(), {"rag_vector": buscador_falso})
-    assert len(filas) == 2 * len(casos)
+    recursos = Recursos(LLMFalso(), "falso", buscar=buscador_falso, agente=agente_falso())
+    filas = correr(casos, recursos, ["sin_rag", "rag_rerank", "agente"])
+    assert len(filas) == 3 * len(casos)
     assert not any(f.error for f in filas)
-    fuera = [f for f in filas if f.grupo == "fuera_de_alcance" and f.modo == "rag_vector"]
+    fuera = [f for f in filas if f.grupo == "fuera_de_alcance" and f.modo != "sin_rag"]
     assert fuera
     assert all((f.hit, f.recall, f.mrr) == (None, None, None) for f in fuera)
-    assert "hit@k" in resumen(filas)
+    texto = resumen(filas)
+    assert all(f"{a} → {b}" in texto for a, b in [("sin_rag", "rag_rerank"), ("sin_rag", "agente")])
 
 
 def test_el_csv_se_escribe_fila_por_fila(tmp_path: Path) -> None:
     ruta = tmp_path / "parcial.csv"
-    (fila,) = comparar([_caso("G04")], ModeloFalso(), None, ["sin_rag"])
+    (fila,) = correr([_caso("G04")], Recursos(LLMFalso(), "falso"), ["sin_rag"])
     with EscritorCsv(ruta, CAMPOS) as escritor:
         escritor.escribir(asdict(fila))
         # Antes de cerrar ya está en disco: si la corrida se cae aquí, la fila queda.
         with ruta.open(encoding="utf-8") as f:
             assert [r["id"] for r in csv.DictReader(f)] == ["G04"]
-
-
-def test_rag_rerank_usa_su_propio_buscador() -> None:
-    reordenado = [_resultado("LISR", "93"), _resultado("LISR", "94")]
-
-    def buscador_rerank(_pregunta: str) -> list[Resultado]:
-        return reordenado
-
-    buscadores: dict[Modo, Buscador] = {
-        "rag_vector": buscador_falso,
-        "rag_rerank": buscador_rerank,
-    }
-    modos: list[Modo] = ["sin_rag", "rag_vector", "rag_rerank"]
-    sin, vec, rer = comparar([_caso("G04")], ModeloFalso(), buscadores, modos)
-    assert (vec.recuperados, rer.recuperados) == ("LISR 93; RLISR 151", "LISR 93; LISR 94")
-    assert rer.acierto
-    texto = resumen([sin, vec, rer])
-    assert "sin_rag → rag_rerank" in texto
-    assert "hit rerank" in texto
-
-
-def test_rag_rerank_sin_buscador_es_error() -> None:
-    (fila,) = comparar(
-        [_caso("G04")], ModeloFalso(), {"rag_vector": buscador_falso}, ["rag_rerank"]
-    )
-    assert "rag_rerank necesita un buscador" in fila.error

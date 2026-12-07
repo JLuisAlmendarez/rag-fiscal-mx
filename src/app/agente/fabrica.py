@@ -27,7 +27,13 @@ def conectar(settings: Settings) -> Conexion:
     return psycopg.connect(settings.database_url, autocommit=True)
 
 
-def crear_agente(settings: Settings, conn: Conexion, llm: ClienteLLM | None = None) -> Grafo:
+def crear_agente(
+    settings: Settings,
+    conn: Conexion,
+    llm: ClienteLLM | None = None,
+    sistema: str = SISTEMA,
+) -> Grafo:
+    """El agente listo para usar. `sistema` cambia solo en las evals (pide un bloque JSON)."""
     secreto = settings.voyage_api_key
     llave_voyage = secreto.get_secret_value().strip() if secreto else ""
     if not llave_voyage:
@@ -42,4 +48,4 @@ def crear_agente(settings: Settings, conn: Conexion, llm: ClienteLLM | None = No
     limites = Limites(settings.max_tool_calls, settings.tope_pregunta_usd)
     # Orden fijo: las definiciones forman parte del prefijo de la caché de prompt.
     herramientas = [(BUSCAR, buscador), *Normas(conn).herramientas()]
-    return construir_grafo(llm or crear_llm(settings), herramientas, SISTEMA, limites)
+    return construir_grafo(llm or crear_llm(settings), herramientas, sistema, limites)

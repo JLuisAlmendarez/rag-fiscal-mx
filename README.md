@@ -51,9 +51,10 @@ activa la protección de rama en `main` exigiendo el check `CI`.
 ## Evaluación
 
 ```bash
-make eval-comparar                          # golden set: sin RAG y con RAG (gasta tokens)
-make eval-comparar ARGS="--solo G01 G11"    # solo esos casos
-make eval-comparar ARGS="--modos sin_rag"   # sin Voyage ni base
+make eval-comparar                          # golden set: rag_rerank y agente (Haiku ~0.10 USD)
+make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
+make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega la memoria del modelo
+make eval-comparar ARGS="--tope 0.20"       # tope de gasto de la corrida (por omisión, 0.50 USD)
 make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
 ```
 
@@ -62,7 +63,6 @@ Para medir solo la búsqueda, sin Claude:
 ```bash
 make eval-busqueda                          # vector top 5 vs top 30 del vector + reranker
 make eval-busqueda ARGS="--solo G01 G11"
-make eval-comparar ARGS="--modos sin_rag rag_vector rag_rerank"   # Claude con cada variante
 ```
 
 `eval-busqueda` escribe `resultados/busqueda-AAAAMMDD-HHMM.csv` con hit, recall y MRR por
