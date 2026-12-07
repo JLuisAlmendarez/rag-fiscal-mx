@@ -79,7 +79,10 @@ def herramienta_de(schema: type[BaseModel]) -> Herramienta:
 class JuezClaude(DeepEvalBaseLLM):
     """`DeepEvalBaseLLM` sobre un `ClienteLLM`. Acumula el costo de todo lo que juzga."""
 
-    def __init__(self, llm: ClienteLLM, max_tokens: int = 4000) -> None:
+    # Holgado a propósito: si el modelo razona antes de contestar o la lista de verdades
+    # sale larga, un límite corto corta la respuesta y DeepEval recibe JSON incompleto.
+    # No cuesta más si no se usa, y el tope de la corrida sigue protegiendo.
+    def __init__(self, llm: ClienteLLM, max_tokens: int = 16_000) -> None:
         self._llm = llm
         self._max_tokens = max_tokens
         self.costo_usd = 0.0
@@ -107,6 +110,9 @@ class JuezClaude(DeepEvalBaseLLM):
         self.llamadas += 1
         if schema is None:
             return r.texto
+        # Para el diagnóstico de cualquier fallo: por qué paró y cuánto escribió.
+        tipos = ",".join(type(b).__name__ for b in r.mensaje.bloques) or "nada"
+        detalle = f"[motivo={r.motivo}, salida={r.uso.salida} tokens, bloques={tipos}]"
 
         for llamada in r.llamadas:
             if llamada.nombre == NOMBRE_HERRAMIENTA:
@@ -115,14 +121,14 @@ class JuezClaude(DeepEvalBaseLLM):
                     return schema.model_validate(argumentos)
                 except ValidationError as e:
                     crudo = json.dumps(dict(llamada.argumentos), ensure_ascii=False)[:300]
-                    self.fallos.append(f"argumentos {crudo} → {e.errors()[0]['msg']}")
+                    self.fallos.append(f"{detalle} argumentos {crudo} → {e.errors()[0]['msg']}")
         # Respaldo: no llamó a la herramienta (o sus argumentos no cumplen el esquema).
         crudo = extraer_json(r.texto)
         try:
             return schema.model_validate_json(crudo)
         except ValidationError:
-            if r.texto.strip():
-                self.fallos.append(f"texto: {r.texto[:500]}")
+            if not r.llamadas:  # ni herramienta válida ni texto que sirva
+                self.fallos.append(f"{detalle} texto: {r.texto[:400]!r}")
             return crudo  # DeepEval lo intenta con su propio lector de JSON
 
     def generate(self, prompt: str, schema: type[BaseModel] | None = None) -> Any:

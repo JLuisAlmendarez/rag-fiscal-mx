@@ -286,4 +286,23 @@ def test_argumentos_invalidos_quedan_en_fallos_con_el_motivo() -> None:
     juez = JuezClaude(LLMJuezFalso({"truths": 5}))
     asyncio.run(juez.a_generate("¿verdades?", Esquema))
     assert len(juez.fallos) == 1
-    assert juez.fallos[0].startswith('argumentos {"truths": 5}')
+    assert "motivo=fin" in juez.fallos[0]
+    assert 'argumentos {"truths": 5}' in juez.fallos[0]
+
+
+def test_una_respuesta_cortada_deja_el_motivo_en_fallos() -> None:
+    # Como en la corrida real: sin herramienta y sin texto, cortada por max_tokens.
+    @dataclass
+    class Cortado(LLMJuezFalso):
+        async def chat(self, **kwargs: object) -> Respuesta:  # type: ignore[override]
+            mensaje = Mensaje("asistente", ())
+            return Respuesta(mensaje, "tope_tokens", Uso(salida=16000), COSTO_JUEZ, self.modelo)
+
+    juez = JuezClaude(Cortado({}))
+    asyncio.run(juez.a_generate("¿verdades?", Esquema))
+    assert juez.fallos == ["[motivo=tope_tokens, salida=16000 tokens, bloques=nada] texto: ''"]
+
+
+def test_el_juez_tiene_margen_de_tokens() -> None:
+    juez, _ = _juez()
+    assert juez._max_tokens >= 16_000  # pyright: ignore[reportPrivateUsage]
