@@ -21,6 +21,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "deepeval>=4.3.7",
     "httpx>=0.29.0",
     "pre-commit>=4.7.0",
     "pyright>=1.1.414",
@@ -65,7 +66,9 @@ reportMissingTypeStubs = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not integration and not evals'"
+# DeepEval instala plugins de pytest que no usamos (el suyo y el de LangSmith): fuera.
+addopts = "-ra --strict-markers -m 'not integration and not evals' -p no:deepeval -p no:langsmith_plugin"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: requiere Postgres real (testcontainers / Docker)",
     "evals: evals de DeepEval; cuestan tokens, se corren a mano",

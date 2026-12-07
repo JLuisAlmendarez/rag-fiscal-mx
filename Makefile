@@ -4,7 +4,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
         usuario usuarios-prueba usuarios lint format typecheck test test-int check \
-        eval-comparar eval-busqueda probar-llm agente grafo api ui clean
+        eval-comparar eval-deepeval eval-busqueda probar-llm agente grafo api ui clean
 
 COMPOSE := docker compose
 
@@ -80,6 +80,9 @@ clean: ## Borra cachés locales (no toca .venv ni los datos de Docker)
 	find . -type d -name __pycache__ -not -path "./.venv/*" -prune -exec rm -rf {} +
 
 ## ---------- Evaluación ----------
+
+eval-deepeval: ## DeepEval: faithfulness y answer relevancy con Haiku de juez (gasta tokens; ARGS="--solo G13")
+	uv run python -m evals.juzgar $(ARGS)
 
 eval-comparar: ## Golden set: rag_rerank vs agente, a CSV (gasta tokens; tope 0.50 USD)
 	uv run python -m evals.comparar $(ARGS)

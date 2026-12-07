@@ -76,6 +76,8 @@ make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
 make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega lo que Claude sabe sin buscar
 make eval-comparar ARGS="--tope 0.20"       # tope de gasto de la corrida (por omisión, 0.50 USD)
 make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
+make eval-deepeval                          # DeepEval: faithfulness y answer relevancy (Haiku de juez)
+make eval-deepeval ARGS="--solo G13 G27"    # solo esos casos
 ```
 
 Para medir solo la búsqueda, sin Claude:
@@ -109,4 +111,4 @@ src/evals/      golden set verificable (fase 2), comparaciones y DeepEval (fase 
 tests/          unit e integración
 ```
 
-DeepEval se agrega con `uv add` al llegar a su tarea.
+DeepEval es dependencia de desarrollo: el juez es Claude a través de `llm/`, y su telemetría está apagada.

@@ -131,6 +131,7 @@ class Raiz:
     """La observación de una pregunta: al terminar se le agrega la respuesta."""
 
     _obs: Any = None
+    traza: str | None = None  # id de la traza en Langfuse, para colgarle scores
 
     def cerrar(self, respuesta: str, **metadatos: object) -> None:
         if self._obs is not None:
@@ -171,7 +172,7 @@ class Observador:
                 name=nombre, as_type="agent", input=pregunta
             ) as obs,
         ):
-            yield Raiz(obs)
+            yield Raiz(obs, self.cliente.get_current_trace_id())
 
     @contextmanager
     def generacion(self, modelo: str, sistema: str, mensajes: Sequence[Mensaje]) -> Generator[Any]:
@@ -192,6 +193,13 @@ class Observador:
             name=nombre, as_type="tool", input=argumentos
         ) as obs:
             yield obs
+
+    def puntuar(self, traza: str | None, nombre: str, valor: float, comentario: str = "") -> None:
+        """Un score numérico en la traza de una pregunta (DeepEval los manda aquí)."""
+        if self.cliente is not None and traza is not None:
+            self.cliente.create_score(
+                trace_id=traza, name=nombre, value=valor, comment=comentario or None
+            )
 
     def vaciar(self) -> None:
         """Envía lo pendiente. Hace falta antes de salir en la terminal y en las evals."""
