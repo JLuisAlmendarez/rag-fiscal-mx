@@ -15,10 +15,11 @@ tests corren igual. Antes de salir de Langfuse, el texto pasa por `enmascarar`: 
 preguntas reales pueden traer RFC, CURP, correos, teléfonos, CLABE o tarjetas.
 """
 
+import json
 import re
 from collections.abc import AsyncIterator, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any, cast
 
 from langfuse import Langfuse, is_langfuse_span, propagate_attributes
@@ -31,8 +32,11 @@ from app.llm import (
     Evento,
     Fin,
     Herramienta,
+    LlamadaHerramienta,
     Mensaje,
     Respuesta,
+    ResultadoHerramienta,
+    Texto,
 )
 from app.tools.base import Ejecutor, HerramientaError
 
@@ -73,9 +77,41 @@ def enmascarar(*, data: Any, **_: Any) -> Any:
 # --- Lo que se registra de cada cosa -------------------------------------------------
 
 
-def a_json(mensajes: Sequence[Mensaje]) -> list[dict[str, Any]]:
-    """Los mensajes como dicts: Langfuse los muestra legibles y el enmascarado los recorre."""
-    return [asdict(m) for m in mensajes]
+def a_chatml(mensajes: Sequence[Mensaje], sistema: str | None = None) -> list[dict[str, Any]]:
+    """Los mensajes en el formato de chat que Langfuse sabe dibujar (el de OpenAI).
+
+    `system`, `user`, `assistant` (con `tool_calls` si pidió herramientas) y un mensaje
+    `tool` por cada resultado. El razonamiento (`BloqueOpaco`) no se envía: es del
+    proveedor y no aporta a la traza.
+    """
+    salida: list[dict[str, Any]] = []
+    if sistema is not None:
+        salida.append({"role": "system", "content": sistema})
+    for m in mensajes:
+        texto = "".join(b.texto for b in m.bloques if isinstance(b, Texto))
+        if m.rol == "asistente":
+            llamadas = [b for b in m.bloques if isinstance(b, LlamadaHerramienta)]
+            mensaje: dict[str, Any] = {"role": "assistant", "content": texto}
+            if llamadas:
+                mensaje["tool_calls"] = [
+                    {
+                        "id": ll.id,
+                        "type": "function",
+                        "function": {
+                            "name": ll.nombre,
+                            "arguments": json.dumps(dict(ll.argumentos), ensure_ascii=False),
+                        },
+                    }
+                    for ll in llamadas
+                ]
+            salida.append(mensaje)
+            continue
+        for b in m.bloques:
+            if isinstance(b, ResultadoHerramienta):
+                salida.append({"role": "tool", "tool_call_id": b.id, "content": b.contenido})
+        if texto:
+            salida.append({"role": "user", "content": texto})
+    return salida
 
 
 def uso_y_costo(r: Respuesta) -> tuple[dict[str, int], dict[str, float]]:
@@ -117,16 +153,20 @@ class Observador:
         pregunta: str,
         *,
         sesion: str | None = None,
+        usuario: str | None = None,
         etiquetas: Sequence[str] = (),
         nombre: str = "pregunta",
     ) -> Generator[Raiz]:
-        """La traza de una pregunta. `sesion` agrupa las preguntas de un mismo chat."""
+        """La traza de una pregunta. `sesion` agrupa las preguntas de un mismo chat y
+        `usuario` las sesiones de una misma persona (menú *Users* de Langfuse)."""
         if self.cliente is None:
             yield Raiz()
             return
         # propagate_attributes primero: todo lo que se abra dentro hereda sesión y etiquetas.
         with (
-            propagate_attributes(session_id=sesion, tags=list(etiquetas), trace_name=nombre),
+            propagate_attributes(
+                session_id=sesion, user_id=usuario, tags=list(etiquetas), trace_name=nombre
+            ),
             self.cliente.start_as_current_observation(
                 name=nombre, as_type="agent", input=pregunta
             ) as obs,
@@ -134,12 +174,12 @@ class Observador:
             yield Raiz(obs)
 
     @contextmanager
-    def generacion(self, modelo: str, mensajes: Sequence[Mensaje]) -> Generator[Any]:
+    def generacion(self, modelo: str, sistema: str, mensajes: Sequence[Mensaje]) -> Generator[Any]:
         if self.cliente is None:
             yield None
             return
         with self.cliente.start_as_current_observation(
-            name="claude", as_type="generation", model=modelo, input=a_json(mensajes)
+            name="claude", as_type="generation", model=modelo, input=a_chatml(mensajes, sistema)
         ) as obs:
             yield obs
 
@@ -182,7 +222,7 @@ class LLMObservado:
         max_tokens: int | None = None,
         usar_herramientas: bool = True,
     ) -> Respuesta:
-        with self._observador.generacion(self.modelo, mensajes) as obs:
+        with self._observador.generacion(self.modelo, sistema, mensajes) as obs:
             r = await self._llm.chat(
                 sistema=sistema,
                 mensajes=mensajes,
@@ -202,7 +242,7 @@ class LLMObservado:
         max_tokens: int | None = None,
         usar_herramientas: bool = True,
     ) -> AsyncIterator[Evento]:
-        with self._observador.generacion(self.modelo, mensajes) as obs:
+        with self._observador.generacion(self.modelo, sistema, mensajes) as obs:
             flujo = self._llm.chat_stream(
                 sistema=sistema,
                 mensajes=mensajes,
@@ -220,7 +260,7 @@ def _registrar(obs: Any, r: Respuesta) -> None:
     if obs is None:
         return
     uso, costo = uso_y_costo(r)
-    salida = a_json([r.mensaje])[0]
+    salida = a_chatml([r.mensaje])[0]
     obs.update(output=salida, usage_details=uso, cost_details=costo, metadata={"motivo": r.motivo})
 
 

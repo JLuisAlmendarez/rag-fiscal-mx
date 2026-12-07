@@ -797,7 +797,9 @@ def _agente(settings: Settings, conn: Conexion, llm: ClienteLLM) -> Agente:
     corrida = f"eval-{datetime.now():%Y%m%d-%H%M}"
 
     async def agente(pregunta: str) -> Estado:
-        with observador.pregunta(pregunta, sesion=corrida, etiquetas=["eval"]) as raiz:
+        with observador.pregunta(
+            pregunta, sesion=corrida, usuario="eval", etiquetas=["eval"]
+        ) as raiz:
             final = cast("Estado", await grafo.ainvoke(estado_inicial(pregunta)))  # pyright: ignore[reportUnknownMemberType]
             raiz.cerrar(respuesta_final(final), llamadas=final["llamadas"])
         return final

@@ -105,10 +105,16 @@ async def pregunta(mensaje: cl.Message) -> None:
     inicio_pregunta = perf_counter()
     final = estado_inicial(mensaje.content)
     sesion = cl.context.session.id
-    observador = crear_observador(get_settings())
+    settings = get_settings()
+    observador = crear_observador(settings)
+    # Con autenticación será la persona que entró; mientras tanto, USUARIO_LOCAL.
+    usuario_cl = cast("cl.User | None", cl.user_session.get("user"))
+    usuario = usuario_cl.identifier if usuario_cl else settings.usuario_local
     try:
         # Una traza de Langfuse por pregunta; la sesión agrupa las del mismo chat.
-        with observador.pregunta(mensaje.content, sesion=sesion, etiquetas=["chainlit"]) as raiz:
+        with observador.pregunta(
+            mensaje.content, sesion=sesion, usuario=usuario, etiquetas=["chainlit"]
+        ) as raiz:
             flujo = grafo.astream(  # pyright: ignore[reportUnknownMemberType]
                 final,
                 {"configurable": {"thread_id": sesion}},

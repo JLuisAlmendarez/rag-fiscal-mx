@@ -12,10 +12,11 @@ from pydantic import SecretStr
 
 from app.agente import Estado, construir_grafo, estado_inicial, respuesta_final
 from app.config import Settings
-from app.llm import Mensaje, Texto
+from app.llm import BloqueOpaco, LlamadaHerramienta, Mensaje, ResultadoHerramienta, Texto
 from app.observabilidad import (
     LLMObservado,
     Observador,
+    a_chatml,
     construir_observador,
     enmascarar,
     enmascarar_texto,
@@ -132,7 +133,9 @@ def test_una_traza_por_pregunta_con_claude_y_herramientas() -> None:
     pregunta = "Mi RFC es GODE561231GR8, ¿pago ISR?"
 
     async def correr() -> None:
-        with observador.pregunta(pregunta, sesion="chat-1", etiquetas=["test"]) as raiz:
+        with observador.pregunta(
+            pregunta, sesion="chat-1", usuario="jluis", etiquetas=["test"]
+        ) as raiz:
             final = cast("Estado", await grafo.ainvoke(estado_inicial(pregunta)))  # pyright: ignore[reportUnknownMemberType]
             raiz.cerrar(respuesta_final(final), llamadas=final["llamadas"])
 
@@ -148,6 +151,7 @@ def test_una_traza_por_pregunta_con_claude_y_herramientas() -> None:
     id_raiz = raiz.context.span_id
     assert all(s.parent and s.parent.span_id == id_raiz for s in spans if s != raiz)
     assert all(_atributo(s, "session.id") == "chat-1" for s in spans)
+    assert all(_atributo(s, "user.id") == "jluis" for s in spans)
     # El RFC no sale del proceso: ni en la pregunta ni en lo que se le mandó a Claude.
     assert "GODE561231GR8" not in json.dumps([dict(s.attributes or {}) for s in spans])
     assert "[RFC]" in str(_atributo(raiz, "langfuse.observation.input"))
@@ -184,3 +188,38 @@ def test_una_herramienta_que_falla_queda_como_error() -> None:
     assert respuesta_final(final) == "No pude buscar."
     assert isinstance(final["mensajes"][-1], Mensaje)
     assert isinstance(final["mensajes"][-1].bloques[0], Texto)
+
+
+def test_a_chatml_es_el_formato_de_chat_que_dibuja_langfuse() -> None:
+    llamada = LlamadaHerramienta("t1", "buscar", {"consulta": "aguinaldo exento"})
+    mensajes = [
+        Mensaje.usuario("¿Cuánto del aguinaldo no paga?"),
+        Mensaje(
+            "asistente", (BloqueOpaco("anthropic", {"type": "thinking"}), Texto("Busco."), llamada)
+        ),
+        Mensaje.resultados([ResultadoHerramienta("t1", "[LISR 93] (ley) …")]),
+        Mensaje("asistente", (Texto("30 días de salario mínimo."),)),
+    ]
+    assert a_chatml(mensajes, "sistema") == [
+        {"role": "system", "content": "sistema"},
+        {"role": "user", "content": "¿Cuánto del aguinaldo no paga?"},
+        {
+            "role": "assistant",
+            "content": "Busco.",  # sin el razonamiento
+            "tool_calls": [
+                {
+                    "id": "t1",
+                    "type": "function",
+                    "function": {"name": "buscar", "arguments": '{"consulta": "aguinaldo exento"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "t1", "content": "[LISR 93] (ley) …"},
+        {"role": "assistant", "content": "30 días de salario mínimo."},
+    ]
+    # El aviso de cierre trae resultados y texto en el mismo turno: van separados.
+    cierre = Mensaje("usuario", (ResultadoHerramienta("t2", "no", True), Texto("Responde ya.")))
+    assert a_chatml([cierre]) == [
+        {"role": "tool", "tool_call_id": "t2", "content": "no"},
+        {"role": "user", "content": "Responde ya."},
+    ]

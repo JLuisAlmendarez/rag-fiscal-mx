@@ -40,7 +40,12 @@ def _paso(nodo: str, cambio: dict[str, object]) -> None:
 
 async def preguntar(pregunta: str, settings: Settings) -> int:
     observador = crear_observador(settings)
-    with conectar(settings) as conn, observador.pregunta(pregunta, etiquetas=["terminal"]) as raiz:
+    with (
+        conectar(settings) as conn,
+        observador.pregunta(
+            pregunta, usuario=settings.usuario_local, etiquetas=["terminal"]
+        ) as raiz,
+    ):
         grafo = crear_agente(settings, conn)
         print(f"Pregunta: {pregunta}\nModelo: {settings.anthropic_model}\n")
         final = estado_inicial(pregunta)
