@@ -23,6 +23,7 @@ from anthropic.types import (
     MessageParam,
     TextBlock,
     TextBlockParam,
+    ToolChoiceNoneParam,
     ToolParam,
     ToolUseBlock,
 )
@@ -48,6 +49,7 @@ from app.llm.tipos import (
 
 PROVEEDOR = "anthropic"
 CACHE: CacheControlEphemeralParam = {"type": "ephemeral"}
+SIN_HERRAMIENTAS: ToolChoiceNoneParam = {"type": "none"}
 
 MOTIVOS: dict[str, Motivo] = {
     "end_turn": "fin",
@@ -93,6 +95,7 @@ class ClaudeLLM:
         mensajes: Sequence[Mensaje],
         herramientas: Sequence[Herramienta] = (),
         max_tokens: int | None = None,
+        usar_herramientas: bool = True,
     ) -> Respuesta:
         try:
             r = await self._cliente.messages.create(
@@ -101,6 +104,7 @@ class ClaudeLLM:
                 system=_sistema(sistema),
                 messages=_mensajes(mensajes),
                 tools=_herramientas(herramientas),
+                tool_choice=_eleccion(herramientas, usar_herramientas),
                 cache_control=CACHE,
             )
         except anthropic.APIError as e:
@@ -114,6 +118,7 @@ class ClaudeLLM:
         mensajes: Sequence[Mensaje],
         herramientas: Sequence[Herramienta] = (),
         max_tokens: int | None = None,
+        usar_herramientas: bool = True,
     ) -> AsyncIterator[Evento]:
         try:
             async with self._cliente.messages.stream(
@@ -122,6 +127,7 @@ class ClaudeLLM:
                 system=_sistema(sistema),
                 messages=_mensajes(mensajes),
                 tools=_herramientas(herramientas),
+                tool_choice=_eleccion(herramientas, usar_herramientas),
                 cache_control=CACHE,
             ) as stream:
                 async for fragmento in stream.text_stream:
@@ -175,6 +181,13 @@ def _herramientas(herramientas: Sequence[Herramienta]) -> list[ToolParam] | anth
         }
         for h in herramientas
     ]
+
+
+def _eleccion(
+    herramientas: Sequence[Herramienta], usar: bool
+) -> ToolChoiceNoneParam | anthropic.Omit:
+    """Sin cambio salvo que se pidan herramientas descritas pero prohibidas."""
+    return SIN_HERRAMIENTAS if herramientas and not usar else anthropic.omit
 
 
 def _mensajes(mensajes: Sequence[Mensaje]) -> list[MessageParam]:

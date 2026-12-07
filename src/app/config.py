@@ -42,8 +42,11 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str = "http://localhost:3000"
 
-    # Guardarraíl del agente
-    max_tool_calls: int = 5
+    # Guardarraíles del agente, por pregunta
+    max_tool_calls: int = 5  # llamadas a herramientas, no vueltas del ciclo
+    # Una pregunta normal cuesta ~0.003 USD y el peor caso legítimo ~0.03 con Haiku:
+    # pasar de aquí es señal de un ciclo o de un contexto que crece sin control.
+    tope_pregunta_usd: float = 0.05
 
 
 @lru_cache

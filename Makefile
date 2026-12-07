@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
-        lint format typecheck test test-int check eval-comparar eval-busqueda probar-llm clean
+        lint format typecheck test test-int check eval-comparar eval-busqueda probar-llm agente clean
 
 COMPOSE := docker compose
 
@@ -79,6 +79,11 @@ eval-busqueda: ## Solo recuperación: vector vs vector + reranker, a CSV (gasta 
 
 probar-llm: ## Dos llamadas reales a Claude: respuesta, tokens, costo y caché (< 1 centavo)
 	uv run python scripts/probar_llm.py
+
+## ---------- Agente ----------
+
+agente: ## Pregunta al agente y muestra cada paso: make agente P="¿Tasa general del IVA?"
+	uv run python -m app.agente "$(P)"
 
 ## ---------- Ayuda ----------
 

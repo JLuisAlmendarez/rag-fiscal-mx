@@ -202,6 +202,23 @@ def test_herramientas_de_ida_y_vuelta() -> None:
     ]
 
 
+def test_herramientas_descritas_pero_prohibidas() -> None:
+    servidor = Servidor(
+        mensaje([{"type": "text", "text": "ok"}]), mensaje([{"type": "text", "text": "ok"}])
+    )
+    llm = servidor.llm()
+    pregunta = [Mensaje.usuario("hola")]
+    asyncio.run(llm.chat(sistema="s", mensajes=pregunta, herramientas=[BUSCAR]))
+    asyncio.run(
+        llm.chat(sistema="s", mensajes=pregunta, herramientas=[BUSCAR], usar_herramientas=False)
+    )
+
+    normal, cierre = servidor.peticiones
+    assert "tool_choice" not in normal
+    assert cierre["tool_choice"] == {"type": "none"}
+    assert cierre["tools"][0]["name"] == "buscar"  # se siguen describiendo
+
+
 def test_razonamiento_de_otro_proveedor_se_omite() -> None:
     servidor = Servidor(mensaje([{"type": "text", "text": "ok"}]))
     ajeno = Mensaje("asistente", (BloqueOpaco("openai", {"type": "reasoning"}),))

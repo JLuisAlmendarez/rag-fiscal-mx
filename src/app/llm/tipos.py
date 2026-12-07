@@ -185,8 +185,14 @@ class ClienteLLM(Protocol):
         mensajes: Sequence[Mensaje],
         herramientas: Sequence[Herramienta] = (),
         max_tokens: int | None = None,
+        usar_herramientas: bool = True,
     ) -> Respuesta:
-        """Manda la conversación y regresa la respuesta completa."""
+        """Manda la conversación y regresa la respuesta completa.
+
+        Con `usar_herramientas=False` las herramientas se describen pero el modelo no puede
+        pedirlas: tiene que contestar con texto. Sirve para cerrar cuando se llega al límite
+        (la API exige seguir mandando las herramientas si el historial ya las usó).
+        """
         ...
 
     def chat_stream(
@@ -196,6 +202,7 @@ class ClienteLLM(Protocol):
         mensajes: Sequence[Mensaje],
         herramientas: Sequence[Herramienta] = (),
         max_tokens: int | None = None,
+        usar_herramientas: bool = True,
     ) -> AsyncIterator[Evento]:
         """Igual que `chat()`, pero entrega el texto en fragmentos y al final un `Fin`."""
         ...
