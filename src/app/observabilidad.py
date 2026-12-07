@@ -1,0 +1,285 @@
+"""Trazas en Langfuse: una por pregunta, con cada llamada a Claude y cada herramienta.
+
+    pregunta (agent) ── claude (generation): tokens, caché, costo en USD
+                     ├─ buscar (tool): consulta → artículos
+                     ├─ claude (generation)
+                     └─ …
+
+La traza la abre quien recibe la pregunta (Chainlit, la terminal, las evals) con
+`Observador.pregunta`; las llamadas a Claude y a las herramientas se registran solas porque
+`crear_agente` envuelve el LLM (`LLMObservado`) y cada herramienta (`observar_herramienta`).
+El grafo no sabe nada de Langfuse.
+
+Sin llaves de Langfuse en `.env`, `Observador` no hace nada: la terminal, las evals y los
+tests corren igual. Antes de salir de Langfuse, el texto pasa por `enmascarar`: las
+preguntas reales pueden traer RFC, CURP, correos, teléfonos, CLABE o tarjetas.
+"""
+
+import re
+from collections.abc import AsyncIterator, Generator, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from typing import Any, cast
+
+from langfuse import Langfuse, is_langfuse_span, propagate_attributes
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SpanExporter
+
+from app.config import Settings
+from app.llm import (
+    ClienteLLM,
+    Evento,
+    Fin,
+    Herramienta,
+    Mensaje,
+    Respuesta,
+)
+from app.tools.base import Ejecutor, HerramientaError
+
+# --- Enmascarado de datos personales --------------------------------------------------
+
+# El orden importa: la CURP (18) va antes que el RFC (12 o 13), con el que comparte inicio,
+# y la CLABE (18 dígitos) antes que la tarjeta (16).
+PATRONES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b[A-Z][AEIOUX][A-Z]{2}\d{6}[HM][A-Z]{5}[A-Z0-9]\d\b", re.I), "[CURP]"),
+    (re.compile(r"\b[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}\b", re.I), "[RFC]"),
+    (re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), "[CORREO]"),
+    (re.compile(r"(?<![\d.,])\d{18}(?![\d.,])"), "[CLABE]"),
+    (re.compile(r"(?<![\d.,])(?:\d{4}[ -]?){3}\d{4}(?![\d.,])"), "[TARJETA]"),
+    (
+        re.compile(r"(?<![\d.,])(?:\+?52[ -]?)?\d{2,3}[ -]?\d{3,4}[ -]?\d{4}(?![\d.,])"),
+        "[TELÉFONO]",
+    ),
+)
+
+
+def enmascarar_texto(texto: str) -> str:
+    for patron, reemplazo in PATRONES:
+        texto = patron.sub(reemplazo, texto)
+    return texto
+
+
+def enmascarar(*, data: Any, **_: Any) -> Any:
+    """La función `mask` de Langfuse: recorre lo que se va a enviar y tapa los datos."""
+    if isinstance(data, str):
+        return enmascarar_texto(data)
+    if isinstance(data, dict):
+        return {k: enmascarar(data=v) for k, v in cast("dict[Any, Any]", data).items()}
+    if isinstance(data, list | tuple):
+        return [enmascarar(data=v) for v in cast("Sequence[Any]", data)]
+    return data
+
+
+# --- Lo que se registra de cada cosa -------------------------------------------------
+
+
+def a_json(mensajes: Sequence[Mensaje]) -> list[dict[str, Any]]:
+    """Los mensajes como dicts: Langfuse los muestra legibles y el enmascarado los recorre."""
+    return [asdict(m) for m in mensajes]
+
+
+def uso_y_costo(r: Respuesta) -> tuple[dict[str, int], dict[str, float]]:
+    """Tokens por tipo y costo calculado por `llm/precios.py`: Langfuse no adivina precios."""
+    u = r.uso
+    uso = {
+        "input": u.entrada,
+        "cache_creation_input_tokens": u.cache_escritura,
+        "cache_read_input_tokens": u.cache_lectura,
+        "output": u.salida,
+    }
+    return uso, {"total": r.costo_usd}
+
+
+@dataclass
+class Raiz:
+    """La observación de una pregunta: al terminar se le agrega la respuesta."""
+
+    _obs: Any = None
+
+    def cerrar(self, respuesta: str, **metadatos: object) -> None:
+        if self._obs is not None:
+            self._obs.update(output=respuesta, metadata=metadatos)
+
+
+class Observador:
+    """Abre las trazas en Langfuse, o no hace nada si no hay cliente."""
+
+    def __init__(self, cliente: Langfuse | None = None) -> None:
+        self.cliente = cliente
+
+    @property
+    def activo(self) -> bool:
+        return self.cliente is not None
+
+    @contextmanager
+    def pregunta(
+        self,
+        pregunta: str,
+        *,
+        sesion: str | None = None,
+        etiquetas: Sequence[str] = (),
+        nombre: str = "pregunta",
+    ) -> Generator[Raiz]:
+        """La traza de una pregunta. `sesion` agrupa las preguntas de un mismo chat."""
+        if self.cliente is None:
+            yield Raiz()
+            return
+        # propagate_attributes primero: todo lo que se abra dentro hereda sesión y etiquetas.
+        with (
+            propagate_attributes(session_id=sesion, tags=list(etiquetas), trace_name=nombre),
+            self.cliente.start_as_current_observation(
+                name=nombre, as_type="agent", input=pregunta
+            ) as obs,
+        ):
+            yield Raiz(obs)
+
+    @contextmanager
+    def generacion(self, modelo: str, mensajes: Sequence[Mensaje]) -> Generator[Any]:
+        if self.cliente is None:
+            yield None
+            return
+        with self.cliente.start_as_current_observation(
+            name="claude", as_type="generation", model=modelo, input=a_json(mensajes)
+        ) as obs:
+            yield obs
+
+    @contextmanager
+    def herramienta(self, nombre: str, argumentos: dict[str, object]) -> Generator[Any]:
+        if self.cliente is None:
+            yield None
+            return
+        with self.cliente.start_as_current_observation(
+            name=nombre, as_type="tool", input=argumentos
+        ) as obs:
+            yield obs
+
+    def vaciar(self) -> None:
+        """Envía lo pendiente. Hace falta antes de salir en la terminal y en las evals."""
+        if self.cliente is not None:
+            self.cliente.flush()
+
+
+# --- Envolturas: el LLM y las herramientas, observados ------------------------------
+
+
+class LLMObservado:
+    """Un `ClienteLLM` que registra cada llamada como generation dentro de la traza actual."""
+
+    def __init__(self, llm: ClienteLLM, observador: Observador) -> None:
+        self._llm = llm
+        self._observador = observador
+
+    @property
+    def modelo(self) -> str:
+        return self._llm.modelo
+
+    async def chat(
+        self,
+        *,
+        sistema: str,
+        mensajes: Sequence[Mensaje],
+        herramientas: Sequence[Herramienta] = (),
+        max_tokens: int | None = None,
+        usar_herramientas: bool = True,
+    ) -> Respuesta:
+        with self._observador.generacion(self.modelo, mensajes) as obs:
+            r = await self._llm.chat(
+                sistema=sistema,
+                mensajes=mensajes,
+                herramientas=herramientas,
+                max_tokens=max_tokens,
+                usar_herramientas=usar_herramientas,
+            )
+            _registrar(obs, r)
+            return r
+
+    async def chat_stream(
+        self,
+        *,
+        sistema: str,
+        mensajes: Sequence[Mensaje],
+        herramientas: Sequence[Herramienta] = (),
+        max_tokens: int | None = None,
+        usar_herramientas: bool = True,
+    ) -> AsyncIterator[Evento]:
+        with self._observador.generacion(self.modelo, mensajes) as obs:
+            flujo = self._llm.chat_stream(
+                sistema=sistema,
+                mensajes=mensajes,
+                herramientas=herramientas,
+                max_tokens=max_tokens,
+                usar_herramientas=usar_herramientas,
+            )
+            async for evento in flujo:
+                if isinstance(evento, Fin):
+                    _registrar(obs, evento.respuesta)
+                yield evento
+
+
+def _registrar(obs: Any, r: Respuesta) -> None:
+    if obs is None:
+        return
+    uso, costo = uso_y_costo(r)
+    salida = a_json([r.mensaje])[0]
+    obs.update(output=salida, usage_details=uso, cost_details=costo, metadata={"motivo": r.motivo})
+
+
+def observar_herramienta(nombre: str, ejecutor: Ejecutor, observador: Observador) -> Ejecutor:
+    """El mismo ejecutor, con un span `tool` por llamada (marcado como error si falla)."""
+
+    async def observado(argumentos: dict[str, object]) -> str:
+        with observador.herramienta(nombre, argumentos) as obs:
+            try:
+                salida = await ejecutor(argumentos)
+            except HerramientaError as e:
+                if obs is not None:
+                    obs.update(output=str(e), level="ERROR", status_message=str(e))
+                raise
+            if obs is not None:
+                obs.update(output=salida)
+            return salida
+
+    return observado
+
+
+# --- Creación ----------------------------------------------------------------------
+
+
+def llaves_langfuse(settings: Settings) -> tuple[str, str] | None:
+    """Las llaves del proyecto, o None si faltan o siguen con el valor de .env.example."""
+    publica = (settings.langfuse_public_key or "").strip()
+    secreto = settings.langfuse_secret_key
+    privada = secreto.get_secret_value().strip() if secreto else ""
+    if not publica or not privada or "GENERAR" in publica or "GENERAR" in privada:
+        return None
+    return publica, privada
+
+
+def construir_observador(settings: Settings, exportador: SpanExporter | None = None) -> Observador:
+    """Un observador nuevo. `exportador` reemplaza el envío a Langfuse (los tests lo usan)."""
+    llaves = llaves_langfuse(settings)
+    if llaves is None:
+        return Observador()
+    cliente = Langfuse(
+        public_key=llaves[0],
+        secret_key=llaves[1],
+        host=settings.langfuse_host,
+        mask=enmascarar,
+        # Un proveedor propio y solo nuestros spans: Chainlit trae su propia instrumentación
+        # de OpenTelemetry y no queremos sus spans (ni duplicados) en Langfuse.
+        tracer_provider=TracerProvider(),
+        should_export_span=is_langfuse_span,
+        span_exporter=exportador,
+    )
+    return Observador(cliente)
+
+
+_observador: Observador | None = None
+
+
+def crear_observador(settings: Settings) -> Observador:
+    """El observador del proceso: Langfuse está pensado para un cliente por proceso."""
+    global _observador  # noqa: PLW0603 - se crea una sola vez, al primer uso
+    if _observador is None:
+        _observador = construir_observador(settings)
+    return _observador

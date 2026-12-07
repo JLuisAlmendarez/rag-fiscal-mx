@@ -47,6 +47,7 @@ from app.llm import (
     ResultadoHerramienta,
     Uso,
 )
+from app.observabilidad import crear_observador
 from app.tools.buscar import referencias
 
 type TipoPaso = Literal["llm", "tool", "run"]
@@ -103,26 +104,36 @@ async def pregunta(mensaje: cl.Message) -> None:
     pantalla = Pantalla()
     inicio_pregunta = perf_counter()
     final = estado_inicial(mensaje.content)
+    sesion = cl.context.session.id
+    observador = crear_observador(get_settings())
     try:
-        flujo = grafo.astream(  # pyright: ignore[reportUnknownMemberType]
-            final,
-            {"configurable": {"thread_id": cl.context.session.id}},
-            stream_mode=["custom", "updates", "values"],
-            # Se guarda el estado solo al terminar la pregunta: no hace falta un checkpoint
-            # por paso, y si la pregunta falla a medias no queda en el historial.
-            durability="exit",
-        )
-        async for modo, datos in flujo:
-            if modo == "custom":
-                if isinstance(datos, InicioNodo):
-                    await pantalla.abrir_paso(datos.nodo)
-                elif isinstance(datos, FragmentoTexto):
-                    await pantalla.escribir(datos.texto)
-            elif modo == "updates":
-                for nodo, cambio in cast("dict[str, dict[str, object]]", datos).items():
-                    await pantalla.cerrar_paso(nodo, cambio)
-            else:
-                final = cast("Estado", datos)
+        # Una traza de Langfuse por pregunta; la sesión agrupa las del mismo chat.
+        with observador.pregunta(mensaje.content, sesion=sesion, etiquetas=["chainlit"]) as raiz:
+            flujo = grafo.astream(  # pyright: ignore[reportUnknownMemberType]
+                final,
+                {"configurable": {"thread_id": sesion}},
+                stream_mode=["custom", "updates", "values"],
+                # Se guarda el estado solo al terminar la pregunta: no hace falta un
+                # checkpoint por paso, y si la pregunta falla a medias no queda en el historial.
+                durability="exit",
+            )
+            async for modo, datos in flujo:
+                if modo == "custom":
+                    if isinstance(datos, InicioNodo):
+                        await pantalla.abrir_paso(datos.nodo)
+                    elif isinstance(datos, FragmentoTexto):
+                        await pantalla.escribir(datos.texto)
+                elif modo == "updates":
+                    for nodo, cambio in cast("dict[str, dict[str, object]]", datos).items():
+                        await pantalla.cerrar_paso(nodo, cambio)
+                else:
+                    final = cast("Estado", datos)
+            raiz.cerrar(
+                respuesta_final(final),
+                llamadas=final["llamadas"],
+                costo_usd=final["costo_usd"],
+                cierre=final["cierre"],
+            )
     except LLMError as e:
         await cl.Message(content=f"Hubo un error con el modelo: {e}").send()
         return

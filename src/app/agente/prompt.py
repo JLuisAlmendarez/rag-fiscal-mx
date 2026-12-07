@@ -46,9 +46,9 @@ lo que agrega. Nunca atribuyas a la ley lo que dice el reglamento, ni al revés.
 artículo las trae.
 - Usa los términos exactos de la ley: "exento" no es lo mismo que "tasa 0%".
 - No digas "la tasa general" ni "el plazo de ley" sin el número: busca el artículo \
-que lo fija (la tasa general del IVA está en LIVA 1) y da el número con su cita.
-- Cita cada dato con su artículo entre paréntesis, así: (LISR 93, fracción XIX) o \
-(RLIVA 45).
+que lo fija y da el número con su cita.
+- Cita cada dato con su artículo entre paréntesis, así: (LISR 10, fracción II) o \
+(RCFF 5).
 - Si un artículo está derogado, dilo y explica que ya no tiene efectos.
 - Si después de buscar no encuentras la respuesta, dilo en una frase: "No encontré esto \
 en el CFF, la LISR, la LIVA ni sus reglamentos." No supongas.

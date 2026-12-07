@@ -212,11 +212,17 @@ def construir_grafo(
         flujo = llm.chat_stream(
             sistema=sistema, mensajes=mensajes, herramientas=definiciones, usar_herramientas=usar
         )
+        respuesta: Respuesta | None = None
+        # Se consume hasta el final (sin `return` adentro del ciclo): así el generador del
+        # LLM cierra en orden, y con él lo que abrió (la traza de Langfuse, por ejemplo).
         async for evento in flujo:
             if isinstance(evento, Fin):
-                return evento.respuesta
-            escribir(evento)  # FragmentoTexto
-        raise LLMError("El stream terminó sin respuesta final.")
+                respuesta = evento.respuesta
+            else:
+                escribir(evento)  # FragmentoTexto
+        if respuesta is None:
+            raise LLMError("El stream terminó sin respuesta final.")
+        return respuesta
 
     async def preparar(state: Estado) -> dict[str, object]:
         historial = recortar(state["mensajes"], limites.turnos_memoria)

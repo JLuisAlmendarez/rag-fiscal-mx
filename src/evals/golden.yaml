@@ -87,12 +87,13 @@
   respuesta:
     tipo: umbral
     valores:
-      - {valor: 30, unidad: días}
+      - {valor: 30, unidad: días de salario mínimo}
   evidencia:
     - {articulo: LISR 93, cita: "hasta el equivalente del salario mínimo general del área geográfica del trabajador elevado a 30 días"}
   notas: >-
     La ley dice «gratificaciones», no «aguinaldo». Trampa de memoria: el corpus dice 30
-    días de salario mínimo; fuera del corpus la referencia vigente es la UMA.
+    días de salario mínimo; fuera del corpus la referencia vigente es la UMA. La unidad
+    incluye «salario mínimo» para que «30 días de UMA» no cuente como acierto.
 
 - id: G05
   grupo: brecha_vocabulario

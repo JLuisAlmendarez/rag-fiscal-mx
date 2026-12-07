@@ -17,6 +17,7 @@ from app.agente.fabrica import ConfiguracionAgenteError, conectar, crear_agente
 from app.agente.grafo import Estado, dibujar_grafo, estado_inicial, respuesta_final
 from app.config import Settings, get_settings
 from app.llm import LlamadaHerramienta, LLMError, Mensaje, ResultadoHerramienta
+from app.observabilidad import crear_observador
 from app.tools.buscar import referencias
 
 
@@ -38,7 +39,8 @@ def _paso(nodo: str, cambio: dict[str, object]) -> None:
 
 
 async def preguntar(pregunta: str, settings: Settings) -> int:
-    with conectar(settings) as conn:
+    observador = crear_observador(settings)
+    with conectar(settings) as conn, observador.pregunta(pregunta, etiquetas=["terminal"]) as raiz:
         grafo = crear_agente(settings, conn)
         print(f"Pregunta: {pregunta}\nModelo: {settings.anthropic_model}\n")
         final = estado_inicial(pregunta)
@@ -50,6 +52,10 @@ async def preguntar(pregunta: str, settings: Settings) -> int:
                     _paso(nodo, cambio)
             else:
                 final = cast("Estado", datos)
+        raiz.cerrar(
+            respuesta_final(final), llamadas=final["llamadas"], costo_usd=final["costo_usd"]
+        )
+    observador.vaciar()  # la terminal sale enseguida: lo pendiente se manda antes
 
     u = final["uso"]
     print(f"\n{respuesta_final(final).strip()}\n")

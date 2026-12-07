@@ -26,6 +26,8 @@ from app.llm import (
 )
 from evals.comparar import (
     CAMPOS,
+    INSTRUCCION_RAG,
+    SISTEMA,
     SISTEMA_AGENTE,
     Agente,
     ConfiguracionError,
@@ -107,6 +109,12 @@ def test_normalizar_cita(cita: str, esperado: str) -> None:
         (Valor(valor=700000, unidad="UDIS"), "700 mil unidades de inversión", True),
         (Valor(valor=5, unidad="salarios mínimos"), "5 salarios mínimos", True),
         (Valor(valor=5, unidad="salarios mínimos"), "5 UMA", False),  # la trampa
+        (Valor(valor=30, unidad="días de salario mínimo"), "30 días de UMA", False),  # G04
+        (
+            Valor(valor=30, unidad="días de salario mínimo"),
+            "30 días de salario mínimo general",
+            True,
+        ),
         (Valor(valor="abril"), "abril", True),
         (Valor(valor="abril"), "marzo", False),
         (Valor(valor=3, unidad="meses", sinonimos=["31 de marzo"]), "31 de marzo", True),
@@ -470,3 +478,23 @@ def test_el_csv_se_escribe_fila_por_fila(tmp_path: Path) -> None:
         # Antes de cerrar ya está en disco: si la corrida se cae aquí, la fila queda.
         with ruta.open(encoding="utf-8") as f:
             assert [r["id"] for r in csv.DictReader(f)] == ["G04"]
+
+
+def test_los_prompts_no_soplan_respuestas_del_golden_set() -> None:
+    """Un ejemplo del prompt que coincide con una respuesta esperada se la da al modelo."""
+    casos = cargar_golden()
+    montos = {
+        f"{v.valor:g}"
+        for c in casos
+        for v in c.respuesta.valores
+        if not isinstance(v.valor, str) and v.valor >= 100  # los chicos (5, 16) son comunes
+    }
+    articulos = {
+        a
+        for c in casos
+        for a in (*c.articulos.nucleo, *c.articulos.aceptables, *c.respuesta.debe_citar)
+    }
+    for prompt in (SISTEMA + INSTRUCCION_RAG, SISTEMA_AGENTE):
+        sin_miles = prompt.replace(",", "")
+        assert not [m for m in montos if re.search(rf"(?<![\d.]){m}(?![\d.])", sin_miles)]
+        assert not [a for a in articulos if re.search(rf"{re.escape(a)}(?![\w-])", prompt)]

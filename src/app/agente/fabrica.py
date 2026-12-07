@@ -12,6 +12,7 @@ from app.busqueda import Conexion, VoyageReranker
 from app.config import Settings
 from app.ingest.embeddings import VoyageEmbedder
 from app.llm import ClienteLLM, crear_llm
+from app.observabilidad import LLMObservado, crear_observador, observar_herramienta
 from app.tools.buscar import HERRAMIENTA as BUSCAR
 from app.tools.buscar import Buscador
 from app.tools.normas import Normas
@@ -53,5 +54,12 @@ def crear_agente(
     limites = Limites(settings.max_tool_calls, settings.tope_pregunta_usd, settings.memoria_turnos)
     # Orden fijo: las definiciones forman parte del prefijo de la caché de prompt.
     herramientas = [(BUSCAR, buscador), *Normas(conn).herramientas()]
+    cliente: ClienteLLM = llm or crear_llm(settings)
+    # Con llaves de Langfuse, cada llamada a Claude y a una herramienta queda en la traza
+    # de la pregunta (la abre quien llama al grafo). Sin llaves, no se envuelve nada.
+    observador = crear_observador(settings)
+    if observador.activo:
+        cliente = LLMObservado(cliente, observador)
+        herramientas = [(h, observar_herramienta(h.nombre, f, observador)) for h, f in herramientas]
     checkpointer = crear_memoria() if memoria else None
-    return construir_grafo(llm or crear_llm(settings), herramientas, sistema, limites, checkpointer)
+    return construir_grafo(cliente, herramientas, sistema, limites, checkpointer)

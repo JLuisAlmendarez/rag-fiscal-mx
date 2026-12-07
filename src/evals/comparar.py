@@ -52,6 +52,7 @@ from app.llm import (
     ResultadoHerramienta,
     crear_llm,
 )
+from app.observabilidad import crear_observador
 from app.tools.buscar import referencias
 from evals.comun import (
     RESULTADOS,
@@ -68,8 +69,9 @@ type Modo = Literal["sin_rag", "rag_rerank", "agente"]
 MODOS: tuple[Modo, ...] = ("sin_rag", "rag_rerank", "agente")
 MODOS_POR_OMISION: tuple[Modo, ...] = ("rag_rerank", "agente")
 
-# Los modos sin herramientas: el texto es el mismo de la fase 2, para que sus números se
-# puedan comparar con los de entonces.
+# Los modos sin herramientas. Los ejemplos de números, meses y artículos no son respuestas
+# del golden set: un ejemplo que coincide con una respuesta se la sopla al modelo (antes
+# estaban 2500, 700000, "abril", LISR 151 y RLISR 264). Un test lo comprueba.
 INTRO = """\
 Eres un asistente experto en derecho fiscal federal mexicano: Código Fiscal de la \
 Federación (CFF), Ley del Impuesto sobre la Renta (LISR), Ley del Impuesto al Valor \
@@ -80,16 +82,16 @@ párrafos breves, a la pregunta de una persona.
 
 FORMATO = """\
 Al final agrega SIEMPRE un bloque ```json con exactamente este formato:
-{"valores": [{"sujeto": null, "valor": "...", "unidad": "..."}], "articulos": ["LISR 151"]}
+{"valores": [{"sujeto": null, "valor": "...", "unidad": "..."}], "articulos": ["LISR 10"]}
 
 - valores: el o los datos concretos que responden la pregunta (plazo, porcentaje, monto, \
 sí/no, de qué trata). Si la respuesta cambia según quién pregunta, pon un valor por cada \
 caso y di en "sujeto" a quién aplica.
-- valor: si es una cantidad, solo el número, sin separadores de miles ni símbolos (16, \
-2500, 700000); si no, una palabra o frase corta ("abril", "no").
+- valor: si es una cantidad, solo el número, sin separadores de miles ni símbolos (8, \
+4200, 125000); si no, una palabra o frase corta ("enero", "no").
 - unidad: la unidad de la cantidad ("%", "años", "meses", "pesos", "UDIS"...), o null.
-- articulos: los artículos en que te basas, como "CLAVE número" (por ejemplo "LISR 151", \
-"RLISR 264", "CFF 17-H").
+- articulos: los artículos en que te basas, como "CLAVE número" (por ejemplo "LISR 10", \
+"RLISR 12", "CFF 17-H").
 """
 
 SISTEMA = INTRO + FORMATO
@@ -770,6 +772,7 @@ async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv)
         print(f"CSV parcial ({csv_salida.filas} filas): {csv_salida.ruta}", file=sys.stderr)
         return 1
 
+    crear_observador(settings).vaciar()
     print(f"\n{resumen(filas)}\n\nCSV: {csv_salida.ruta}")
     return 0
 
@@ -788,10 +791,16 @@ def _buscador(settings: Settings, conn: Conexion, k: int) -> Buscador:
 def _agente(settings: Settings, conn: Conexion, llm: ClienteLLM) -> Agente:
     with _errores():
         grafo = crear_agente(settings, conn, llm, SISTEMA_AGENTE)
+    observador = crear_observador(settings)
+    # Las trazas de una corrida comparten sesión en Langfuse: se ven juntas y se filtran
+    # por la etiqueta "eval".
+    corrida = f"eval-{datetime.now():%Y%m%d-%H%M}"
 
     async def agente(pregunta: str) -> Estado:
-        final = await grafo.ainvoke(estado_inicial(pregunta))  # pyright: ignore[reportUnknownMemberType]
-        return cast("Estado", final)
+        with observador.pregunta(pregunta, sesion=corrida, etiquetas=["eval"]) as raiz:
+            final = cast("Estado", await grafo.ainvoke(estado_inicial(pregunta)))  # pyright: ignore[reportUnknownMemberType]
+            raiz.cerrar(respuesta_final(final), llamadas=final["llamadas"])
+        return final
 
     return agente
 

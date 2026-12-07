@@ -28,7 +28,11 @@ opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo LISR`, `-
 
 - Postgres de la app: `localhost:5433` (usuario `rag`, base `rag`); `make db` abre psql
 - Langfuse: <http://localhost:3000>, con `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`
-  del `.env`. El proyecto y sus llaves se crean solos en el primer arranque.
+  del `.env`. El proyecto y sus llaves se crean solos en el primer arranque. Cada pregunta
+  (Chainlit, `make agente` o `make eval-comparar`) deja una traza con cada llamada a Claude
+  (tokens, caché y costo) y cada herramienta; las de un mismo chat comparten sesión. RFC,
+  CURP, correos, teléfonos, CLABE y tarjetas se enmascaran antes de enviarse. Sin
+  `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` no se envía nada.
 
 `make` sin argumentos lista todos los comandos.
 
