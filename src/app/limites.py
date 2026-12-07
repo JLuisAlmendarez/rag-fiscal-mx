@@ -2,7 +2,8 @@
 
 Antes de correr el agente, `revisar` dice si el usuario ya llegó a un límite (la pregunta
 rechazada no llama a Claude ni cuesta nada). Al terminar, `registrar` guarda la pregunta
-con su costo en la tabla `consumo`, así que los límites sobreviven reinicios.
+con su costo y su modelo en la tabla `consumo`, así que los límites sobreviven reinicios.
+Los límites suman todos los modelos: el tope es del usuario, no de cada modelo.
 
 - Preguntas por hora: ventana móvil de 60 minutos.
 - Gasto por día: día del calendario en `ZONA_HORARIA` (Ciudad de México por omisión).
@@ -65,16 +66,25 @@ def revisar(
     return None
 
 
-def registrar(
-    conn: Conexion,
-    usuario: str,
-    costo_usd: float,
-    llamadas: int,
-    cuando: datetime | None = None,
-) -> None:
+@dataclass(frozen=True)
+class Gasto:
+    """Lo que costó una pregunta y con qué modelo se respondió."""
+
+    modelo: str
+    costo_usd: float
+    llamadas: int = 0
+
+
+def registrar(conn: Conexion, usuario: str, gasto: Gasto, cuando: datetime | None = None) -> None:
     """Guarda una pregunta respondida (o que falló a medias, con lo que alcanzó a gastar)."""
     conn.execute(
-        "INSERT INTO consumo (usuario, costo_usd, llamadas, creado_en) "
-        "VALUES (%(u)s, %(c)s, %(n)s, coalesce(%(t)s, now()))",
-        {"u": usuario, "c": max(costo_usd, 0.0), "n": llamadas, "t": cuando},
+        "INSERT INTO consumo (usuario, costo_usd, llamadas, modelo, creado_en) "
+        "VALUES (%(u)s, %(c)s, %(n)s, %(m)s, coalesce(%(t)s, now()))",
+        {
+            "u": usuario,
+            "c": max(gasto.costo_usd, 0.0),
+            "n": gasto.llamadas,
+            "m": gasto.modelo,
+            "t": cuando,
+        },
     )

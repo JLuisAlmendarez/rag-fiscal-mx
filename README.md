@@ -56,7 +56,7 @@ flowchart LR
     P[Otro programa] --> API[FastAPI :8001<br/>POST /query]
     CL --> G[Agente<br/>LangGraph]
     API --> G
-    G <--> C[Claude Haiku 5.5]
+    G <--> C[Claude Haiku 5.5<br/>o GPT-6 Luna]
     G --> T[Herramientas]
     T --> V[Voyage<br/>embeddings y rerank]
     T --> PG[(Postgres + pgvector<br/>chunks y grafo de referencias)]
@@ -137,18 +137,26 @@ opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo LISR`, `-
 | `make agente P="¿Qué dice el artículo 69-B del CFF?"` | El agente en la terminal, paso a paso |
 | `make grafo` | El diagrama del grafo, generado del código |
 
+**Modelo.** El usuario elige entre Claude Haiku 5.5 y GPT-6 Luna (catálogo en
+`src/app/llm/modelos.py`). En Chainlit es el perfil de arriba, fijo por chat; en la API, el
+campo `modelo`; en la terminal y en `eval-comparar`, `--modelo`. Sin elegir, `ANTHROPIC_MODEL`.
+El id del modelo queda en la respuesta, en la tabla `consumo` y en la traza de Langfuse
+(etiqueta `modelo:<id>`). Luna necesita `OPENAI_API_KEY`.
+
 La API usa los mismos usuarios (HTTP Basic), límites y trazas que Chainlit:
 
 ```bash
 curl -u jluis http://localhost:8001/query -H 'Content-Type: application/json' \
-     -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?"}'
+     -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?", "modelo": "gpt-6-luna"}'
 ```
 
-Devuelve `respuesta`, `articulos` (los que leyó el agente), `llamadas`, `costo_usd`,
-`latencia_s` y `conversacion`; mándela en la siguiente pregunta para continuar el hilo.
+Devuelve `respuesta`, `modelo`, `articulos` (los que leyó el agente), `llamadas`,
+`costo_usd`, `latencia_s` y `conversacion`; mándela en la siguiente pregunta para continuar
+el hilo (aunque cambie de modelo).
 
 Límites del rol `usuario`: 20 preguntas por hora y 0.10 USD por día (`LIMITE_PREGUNTAS_HORA`,
-`LIMITE_USD_DIA`); `admin` no tiene. Una pregunta rechazada no llama a Claude.
+`LIMITE_USD_DIA`), sumando todos los modelos; `admin` no tiene. Una pregunta rechazada no
+llama al modelo.
 
 Langfuse entra con `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` del `.env`; el
 proyecto y sus llaves se crean solos en el primer arranque. Una cuenta creada a mano en la
@@ -156,7 +164,8 @@ interfaz no ve ese proyecto: hay que entrar con ese usuario o invitar la cuenta.
 
 ## Costos
 
-Con Haiku 5.5 (0.10 USD por millón de tokens de entrada, 0.50 de salida):
+Con Haiku 5.5 (0.10 USD por millón de tokens de entrada, 0.50 de salida; GPT-6 Luna cobra
+lo mismo hasta 272K tokens de prompt, y su razonamiento se cobra como salida):
 
 | | Costo | Tiempo |
 |---|---|---|
@@ -173,6 +182,7 @@ antes de pasarse.
 ```bash
 make eval-comparar                          # golden set: rag_rerank y agente
 make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
+make eval-comparar ARGS="--modelo gpt-6-luna --modos agente"  # el agente con Luna
 make eval-comparar ARGS="--juez"            # + faithfulness y relevancia (DeepEval, Haiku de juez)
 make eval-comparar ARGS="--modos rag_vector rag_rerank agente --juez --tope 0.70"
 make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega lo que Claude sabe sin buscar

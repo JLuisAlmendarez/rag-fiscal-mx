@@ -16,7 +16,7 @@ from typing import cast
 from app.agente.fabrica import ConfiguracionAgenteError, conectar, crear_agente
 from app.agente.grafo import Estado, dibujar_grafo, estado_inicial, respuesta_final
 from app.config import Settings, get_settings
-from app.llm import LlamadaHerramienta, LLMError, Mensaje, ResultadoHerramienta
+from app.llm import MODELOS, LlamadaHerramienta, LLMError, Mensaje, ResultadoHerramienta, crear_llm
 from app.observabilidad import crear_observador
 from app.tools.buscar import referencias
 
@@ -38,16 +38,17 @@ def _paso(nodo: str, cambio: dict[str, object]) -> None:
         print(f"  [{nodo}] se cerró por {cierre}")
 
 
-async def preguntar(pregunta: str, settings: Settings) -> int:
+async def preguntar(pregunta: str, settings: Settings, modelo: str | None = None) -> int:
     observador = crear_observador(settings)
+    llm = crear_llm(settings, modelo)
     with (
         conectar(settings) as conn,
         observador.pregunta(
-            pregunta, usuario=settings.usuario_local, etiquetas=["terminal"]
+            pregunta, usuario=settings.usuario_local, etiquetas=["terminal"], modelo=llm.modelo
         ) as raiz,
     ):
-        grafo = crear_agente(settings, conn)
-        print(f"Pregunta: {pregunta}\nModelo: {settings.anthropic_model}\n")
+        grafo = crear_agente(settings, conn, llm)
+        print(f"Pregunta: {pregunta}\nModelo: {llm.modelo}\n")
         final = estado_inicial(pregunta)
         # "updates": lo que agrega cada nodo (para ver los pasos); "values": el estado completo.
         flujo = grafo.astream(final, stream_mode=["updates", "values"])  # pyright: ignore[reportUnknownMemberType]
@@ -76,6 +77,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.agente", description=__doc__)
     parser.add_argument("pregunta", nargs="?", help="la pregunta, entre comillas")
     parser.add_argument("--grafo", action="store_true", help="imprime el diagrama Mermaid")
+    parser.add_argument(
+        "--modelo",
+        choices=[m.id for m in MODELOS],
+        help="el modelo que responde (por omisión, ANTHROPIC_MODEL)",
+    )
     args = parser.parse_args(argv)
     if args.grafo:
         print(dibujar_grafo())
@@ -83,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.pregunta:
         parser.error("falta la pregunta")
     try:
-        return asyncio.run(preguntar(args.pregunta, get_settings()))
+        return asyncio.run(preguntar(args.pregunta, get_settings(), args.modelo))
     except (LLMError, ConfiguracionAgenteError) as e:
         print(e, file=sys.stderr)
         return 1

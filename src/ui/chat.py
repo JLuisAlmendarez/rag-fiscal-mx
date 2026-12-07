@@ -9,8 +9,12 @@ Qué se ve por pregunta:
 - Un paso por nodo, en el orden en que corre: `agente` (qué pidió, tiempo, costo y caché),
   `herramientas` (cada llamada con lo que pidió, los artículos que trajo y el texto) y,
   si hubo, `cerrar`.
-- La respuesta, en streaming conforme Claude la escribe.
-- Al final: llamadas a herramientas, costo y tiempo de la pregunta.
+- La respuesta, en streaming conforme el modelo la escribe.
+- Al final: modelo, llamadas a herramientas, costo y tiempo de la pregunta.
+
+Modelo: cada modelo del catálogo (`app.llm.modelos`) es un perfil de chat; se elige arriba
+al abrir un chat y queda fijo en esa conversación (cambiarlo abre un chat nuevo). El mismo
+id va a la traza de Langfuse y a la tabla `consumo`.
 
 Entrada: usuario y contraseña (tabla `usuarios`; se crean con `make usuario`). Sin
 CHAINLIT_AUTH_SECRET en el entorno, Chainlit no arranca.
@@ -43,14 +47,18 @@ from app.agente import (
 )
 from app.busqueda import Conexion
 from app.config import get_settings
-from app.limites import Cuota, registrar, revisar
+from app.limites import Cuota, Gasto, registrar, revisar
 from app.llm import (
     FragmentoTexto,
     LlamadaHerramienta,
     LLMError,
     Mensaje,
+    Modelo,
     ResultadoHerramienta,
     Uso,
+    crear_llm,
+    modelo_de,
+    modelos_de_chat,
 )
 from app.observabilidad import crear_observador
 from app.tools.buscar import referencias
@@ -93,17 +101,48 @@ async def entrar(nombre: str, contrasena: str) -> cl.User | None:
     return await asyncio.to_thread(verificar)
 
 
+@cl.set_chat_profiles
+async def perfiles(_usuario: cl.User | None = None) -> list[cl.ChatProfile]:
+    """Un perfil por modelo del catálogo; el de `ANTHROPIC_MODEL` va seleccionado."""
+    por_omision = get_settings().anthropic_model
+    return [
+        cl.ChatProfile(
+            name=m.nombre,
+            markdown_description=DESCRIPCIONES.get(m.id, m.nombre),
+            default=m.id == por_omision,
+        )
+        for m in modelos_de_chat()
+    ]
+
+
+DESCRIPCIONES = {
+    "claude-haiku-5-5": "Anthropic. El modelo con que se midió el agente (29/30 en las evals).",
+    "gpt-6-luna": "OpenAI. Mismo precio que Haiku; razonamiento configurable.",
+}
+
+
+def _modelo_elegido() -> Modelo:
+    """El modelo del perfil de este chat (o el por omisión, si Chainlit no mandó perfil)."""
+    perfil = cast("str | None", cl.user_session.get("chat_profile"))
+    for m in modelos_de_chat():
+        if m.nombre == perfil:
+            return m
+    return modelo_de(get_settings().anthropic_model)
+
+
 @cl.on_chat_start
 async def inicio() -> None:
     settings = get_settings()
     try:
+        modelo = _modelo_elegido()
         conn = await cl.make_async(conectar)(settings)
-        grafo = crear_agente(settings, conn, memoria=True)
+        grafo = crear_agente(settings, conn, crear_llm(settings, modelo.id), memoria=True)
     except (ConfiguracionAgenteError, LLMError) as e:
         await cl.Message(content=f"No pude iniciar el agente: {e}").send()
         return
     cl.user_session.set("conn", conn)
     cl.user_session.set("grafo", grafo)
+    cl.user_session.set("modelo", modelo)
 
 
 @cl.on_chat_end
@@ -119,7 +158,8 @@ async def fin() -> None:
 @cl.on_message
 async def pregunta(mensaje: cl.Message) -> None:
     grafo = cast("Grafo | None", cl.user_session.get("grafo"))
-    if grafo is None:
+    modelo = cast("Modelo | None", cl.user_session.get("modelo"))
+    if grafo is None or modelo is None:
         await cl.Message(content="El agente no está disponible; revisa la configuración.").send()
         return
     pantalla = Pantalla()
@@ -136,14 +176,18 @@ async def pregunta(mensaje: cl.Message) -> None:
     rol = str(metadatos.get("rol", "usuario")) if usuario_cl else "admin"
     conn = cast("Conexion", cl.user_session.get("conn"))
     cuota = Cuota(settings.limite_preguntas_hora, settings.limite_usd_dia, settings.zona_horaria)
-    # Antes de llamar a Claude: una pregunta rechazada no cuesta nada.
+    # Antes de llamar al modelo: una pregunta rechazada no cuesta nada.
     if aviso := await asyncio.to_thread(revisar, conn, usuario, rol, cuota):
         await cl.Message(content=aviso).send()
         return
     try:
         # Una traza de Langfuse por pregunta; la sesión agrupa las del mismo chat.
         with observador.pregunta(
-            mensaje.content, sesion=sesion, usuario=usuario, etiquetas=["chainlit"]
+            mensaje.content,
+            sesion=sesion,
+            usuario=usuario,
+            etiquetas=["chainlit"],
+            modelo=modelo.id,
         ) as raiz:
             flujo = grafo.astream(  # pyright: ignore[reportUnknownMemberType]
                 final,
@@ -175,8 +219,10 @@ async def pregunta(mensaje: cl.Message) -> None:
         return
     finally:
         # Cuenta para los límites aunque haya fallado a medias: lo gastado, gastado está.
-        await asyncio.to_thread(registrar, conn, usuario, final["costo_usd"], final["llamadas"])
-    await pantalla.terminar(final, perf_counter() - inicio_pregunta)
+        await asyncio.to_thread(
+            registrar, conn, usuario, Gasto(modelo.id, final["costo_usd"], final["llamadas"])
+        )
+    await pantalla.terminar(final, perf_counter() - inicio_pregunta, modelo.nombre)
 
 
 @dataclass
@@ -185,7 +231,7 @@ class Pantalla:
 
     paso: cl.Step | None = None
     inicio_paso: float = 0.0
-    texto: cl.Message | None = None  # lo que Claude va escribiendo en este turno
+    texto: cl.Message | None = None  # lo que el modelo va escribiendo en este turno
     # id de llamada → (herramienta, lo que pidió), para rotular cada resultado
     pedidas: dict[str, tuple[str, str]] = field(default_factory=lambda: {})
 
@@ -233,11 +279,11 @@ class Pantalla:
         await paso.update()
         self.paso = None
 
-    async def terminar(self, final: Estado, segundos: float) -> None:
+    async def terminar(self, final: Estado, segundos: float, modelo: str) -> None:
         """Cierra la respuesta (o la muestra si no hubo streaming) y agrega el resumen."""
         resumen = (
-            f"\n\n---\n*{final['llamadas']} búsquedas · {final['costo_usd']:.4f} USD · "
-            f"{segundos:.1f} s*"
+            f"\n\n---\n*{modelo} · {final['llamadas']} búsquedas · "
+            f"{final['costo_usd']:.4f} USD · {segundos:.1f} s*"
         )
         if self.texto is None:  # p. ej., el cierre por tope: mensaje fijo, sin streaming
             self.texto = cl.Message(content=respuesta_final(final))

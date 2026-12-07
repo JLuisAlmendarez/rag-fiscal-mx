@@ -7,6 +7,7 @@ agente.
 from collections.abc import Sequence
 
 import psycopg
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from app.agente.grafo import Grafo, Limites, construir_grafo, crear_memoria
 from app.agente.prompt import SISTEMA
@@ -36,11 +37,14 @@ def crear_agente(
     llm: ClienteLLM | None = None,
     sistema: str = SISTEMA,
     *,
-    memoria: bool = False,
+    memoria: bool | BaseCheckpointSaver[str] = False,
 ) -> Grafo:
     """El agente listo para usar. `sistema` cambia solo en las evals (pide un bloque JSON).
 
-    `memoria=True` (Chainlit): recuerda los turnos anteriores de cada `thread_id`.
+    `llm`: por omisión, el de `ANTHROPIC_MODEL`; para otro modelo del catálogo,
+    `crear_llm(settings, "gpt-6-luna")`.
+    `memoria=True` (Chainlit): recuerda los turnos anteriores de cada `thread_id`. Un
+    checkpointer en vez de True lo comparten varios agentes (la API: uno por modelo).
     """
     secreto = settings.voyage_api_key
     llave_voyage = secreto.get_secret_value().strip() if secreto else ""
@@ -57,13 +61,15 @@ def crear_agente(
     # Orden fijo: las definiciones forman parte del prefijo de la caché de prompt.
     herramientas = [(BUSCAR, buscador), *Normas(conn).herramientas()]
     cliente: ClienteLLM = llm or crear_llm(settings)
-    # Con llaves de Langfuse, cada llamada a Claude y a una herramienta queda en la traza
+    # Con llaves de Langfuse, cada llamada al modelo y a una herramienta queda en la traza
     # de la pregunta (la abre quien llama al grafo). Sin llaves, no se envuelve nada.
     observador = crear_observador(settings)
     if observador.activo:
         cliente = LLMObservado(cliente, observador)
         herramientas = [(h, observar_herramienta(h.nombre, f, observador)) for h, f in herramientas]
-    checkpointer = crear_memoria() if memoria else None
+    checkpointer = (
+        memoria if not isinstance(memoria, bool) else crear_memoria() if memoria else None
+    )
     return construir_grafo(cliente, herramientas, sistema, limites, checkpointer)
 
 

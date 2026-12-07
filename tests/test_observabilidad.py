@@ -125,7 +125,7 @@ def _atributo(span: ReadableSpan, nombre: str) -> object:
     return (span.attributes or {}).get(nombre)
 
 
-def test_una_traza_por_pregunta_con_claude_y_herramientas() -> None:
+def test_una_traza_por_pregunta_con_el_modelo_y_herramientas() -> None:
     observador, exportador = _observador()
     llm = LLMObservado(LLMFalso([pide("a"), texto("Dice LISR 93.", costo=0.002)]), observador)
     buscar = observar_herramienta("buscar", BuscarFalso(), observador)
@@ -134,7 +134,7 @@ def test_una_traza_por_pregunta_con_claude_y_herramientas() -> None:
 
     async def correr() -> None:
         with observador.pregunta(
-            pregunta, sesion="chat-1", usuario="jluis", etiquetas=["test"]
+            pregunta, sesion="chat-1", usuario="jluis", etiquetas=["test"], modelo="gpt-6-luna"
         ) as raiz:
             final = cast("Estado", await grafo.ainvoke(estado_inicial(pregunta)))  # pyright: ignore[reportUnknownMemberType]
             raiz.cerrar(respuesta_final(final), llamadas=final["llamadas"])
@@ -143,7 +143,8 @@ def test_una_traza_por_pregunta_con_claude_y_herramientas() -> None:
     observador.vaciar()
     spans = exportador.get_finished_spans()
     por_nombre = {s.name: s for s in spans}
-    assert sorted(s.name for s in spans) == ["buscar", "claude", "claude", "pregunta"]
+    # cada generation se llama como el modelo que respondió (LLMFalso dice "falso")
+    assert sorted(s.name for s in spans) == ["buscar", "falso", "falso", "pregunta"]
 
     raiz = por_nombre["pregunta"]
     assert raiz.parent is None
@@ -152,12 +153,18 @@ def test_una_traza_por_pregunta_con_claude_y_herramientas() -> None:
     assert all(s.parent and s.parent.span_id == id_raiz for s in spans if s != raiz)
     assert all(_atributo(s, "session.id") == "chat-1" for s in spans)
     assert all(_atributo(s, "user.id") == "jluis" for s in spans)
+    # el modelo elegido marca toda la traza: etiqueta para filtrar y metadato
+    assert all(
+        "modelo:gpt-6-luna" in cast("tuple[str, ...]", _atributo(s, "langfuse.trace.tags"))
+        for s in spans
+    )
+    assert json.loads(str(_atributo(raiz, "langfuse.trace.metadata.modelo"))) == "gpt-6-luna"
     # El RFC no sale del proceso: ni en la pregunta ni en lo que se le mandó a Claude.
     assert "GODE561231GR8" not in json.dumps([dict(s.attributes or {}) for s in spans])
     assert "[RFC]" in str(_atributo(raiz, "langfuse.observation.input"))
     assert _atributo(raiz, "langfuse.observation.output") == "Dice LISR 93."
 
-    ultima = [s for s in spans if s.name == "claude"][-1]
+    ultima = [s for s in spans if s.name == "falso"][-1]
     assert _atributo(ultima, "langfuse.observation.type") == "generation"
     costo = json.loads(str(_atributo(ultima, "langfuse.observation.cost_details")))
     assert costo == {"total": 0.002}

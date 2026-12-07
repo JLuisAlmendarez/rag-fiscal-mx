@@ -1,12 +1,14 @@
-"""Trazas en Langfuse: una por pregunta, con cada llamada a Claude y cada herramienta.
+"""Trazas en Langfuse: una por pregunta, con cada llamada al modelo y cada herramienta.
 
-    pregunta (agent) ── claude (generation): tokens, caché, costo en USD
+    pregunta (agent) ── gpt-6-luna (generation): tokens, caché, costo en USD
                      ├─ buscar (tool): consulta → artículos
-                     ├─ claude (generation)
+                     ├─ gpt-6-luna (generation)
                      └─ …
 
-La traza la abre quien recibe la pregunta (Chainlit, la terminal, las evals) con
-`Observador.pregunta`; las llamadas a Claude y a las herramientas se registran solas porque
+La traza la abre quien recibe la pregunta (Chainlit, la API, la terminal, las evals) con
+`Observador.pregunta`, que la marca con el modelo elegido (etiqueta `modelo:<id>` y
+metadato `modelo`): en Langfuse se filtran y comparan las trazas por modelo. Las llamadas
+al modelo y a las herramientas se registran solas porque
 `crear_agente` envuelve el LLM (`LLMObservado`) y cada herramienta (`observar_herramienta`).
 El grafo no sabe nada de Langfuse.
 
@@ -156,20 +158,26 @@ class Observador:
         sesion: str | None = None,
         usuario: str | None = None,
         etiquetas: Sequence[str] = (),
-        nombre: str = "pregunta",
+        modelo: str | None = None,
     ) -> Generator[Raiz]:
-        """La traza de una pregunta. `sesion` agrupa las preguntas de un mismo chat y
-        `usuario` las sesiones de una misma persona (menú *Users* de Langfuse)."""
+        """La traza de una pregunta. `sesion` agrupa las preguntas de un mismo chat,
+        `usuario` las sesiones de una misma persona (menú *Users* de Langfuse) y `modelo`
+        es el id del catálogo con que se responde."""
         if self.cliente is None:
             yield Raiz()
             return
+        tags = [*etiquetas, f"modelo:{modelo}"] if modelo else list(etiquetas)
         # propagate_attributes primero: todo lo que se abra dentro hereda sesión y etiquetas.
         with (
             propagate_attributes(
-                session_id=sesion, user_id=usuario, tags=list(etiquetas), trace_name=nombre
+                session_id=sesion,
+                user_id=usuario,
+                tags=tags,
+                trace_name="pregunta",
+                metadata={"modelo": modelo} if modelo else None,
             ),
             self.cliente.start_as_current_observation(
-                name=nombre, as_type="agent", input=pregunta
+                name="pregunta", as_type="agent", input=pregunta
             ) as obs,
         ):
             yield Raiz(obs, self.cliente.get_current_trace_id())
@@ -180,7 +188,7 @@ class Observador:
             yield None
             return
         with self.cliente.start_as_current_observation(
-            name="claude", as_type="generation", model=modelo, input=a_chatml(mensajes, sistema)
+            name=modelo, as_type="generation", model=modelo, input=a_chatml(mensajes, sistema)
         ) as obs:
             yield obs
 

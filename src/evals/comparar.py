@@ -58,6 +58,7 @@ from app.config import Settings, get_settings
 from app.ingest.articulos import normalizar_articulo
 from app.ingest.embeddings import VoyageEmbedder
 from app.llm import (
+    MODELOS,
     ClienteLLM,
     ConfiguracionLLMError,
     LlamadaHerramienta,
@@ -65,6 +66,7 @@ from app.llm import (
     Mensaje,
     Respuesta,
     crear_llm,
+    modelo_de,
 )
 from app.observabilidad import crear_observador
 from evals.comun import (
@@ -914,6 +916,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="además, faithfulness y answer relevancy con DeepEval (Claude de juez)",
     )
+    parser.add_argument(
+        "--modelo",
+        choices=[m.id for m in MODELOS],
+        default=settings.anthropic_model,
+        help="el modelo que responde (el juez sigue siendo ANTHROPIC_MODEL)",
+    )
     parser.add_argument("--salida", type=Path, help="ruta del CSV (por omisión, resultados/)")
     parser.add_argument(
         "--recalificar",
@@ -932,7 +940,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     casos = seleccionar(casos, args.solo)
     modos: list[Modo] = args.modos
-    if llave(settings.anthropic_api_key) is None:
+    modelo: str = args.modelo
+    openai = modelo_de(modelo).proveedor == "openai"
+    if openai and llave(settings.openai_api_key) is None:
+        print("Falta OPENAI_API_KEY en .env.", file=sys.stderr)
+        return 1
+    if (not openai or args.juez) and llave(settings.anthropic_api_key) is None:
         print("Falta ANTHROPIC_API_KEY en .env.", file=sys.stderr)
         return 1
     if any(m != "sin_rag" for m in modos) and llave(settings.voyage_api_key) is None:
@@ -940,12 +953,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     salida: Path = args.salida or RESULTADOS / f"comparacion-{datetime.now():%Y%m%d-%H%M}.csv"
-    print(
-        f"{len(casos)} casos x {len(modos)} modos con {settings.anthropic_model}"
-        f" (tope {args.tope:.2f} USD)\n"
-    )
+    print(f"{len(casos)} casos x {len(modos)} modos con {modelo} (tope {args.tope:.2f} USD)\n")
     with EscritorCsv(salida, CAMPOS) as csv_salida:
-        corrida = Corrida(casos, modos, args.k, args.tope, args.juez)
+        corrida = Corrida(casos, modos, modelo, args.k, args.tope, args.juez)
         return asyncio.run(_correr(corrida, settings, csv_salida))
 
 
@@ -953,6 +963,7 @@ def main(argv: list[str] | None = None) -> int:
 class Corrida:
     casos: Sequence[Caso]
     modos: Sequence[Modo]
+    modelo: str
     k: int  # chunks de rag_vector y rag_rerank
     tope_usd: float
     juez: bool = False
@@ -960,7 +971,7 @@ class Corrida:
 
 async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv) -> int:
     casos, modos = corrida.casos, corrida.modos
-    modelo = settings.anthropic_model
+    modelo = corrida.modelo
 
     def avance(f: Fila) -> None:
         csv_salida.escribir(asdict(f))
@@ -985,8 +996,10 @@ async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv)
 
     try:
         with _errores():
-            llm = crear_llm(settings)
-        juez = JuezClaude(llm) if corrida.juez else None
+            llm = crear_llm(settings, modelo)
+            # El juez es siempre el mismo (ANTHROPIC_MODEL): si cambiara con el modelo que
+            # se mide, las calificaciones de dos corridas no serían comparables.
+            juez = JuezClaude(crear_llm(settings)) if corrida.juez else None
         if all(m == "sin_rag" for m in modos):  # sin base ni Voyage
             filas = await correr(Recursos(llm, modelo, juez=juez))
         else:
@@ -1045,7 +1058,7 @@ def _agente(settings: Settings, conn: Conexion, llm: ClienteLLM) -> Agente:
 
     async def agente(pregunta: str) -> Estado:
         with observador.pregunta(
-            pregunta, sesion=corrida, usuario="eval", etiquetas=["eval"]
+            pregunta, sesion=corrida, usuario="eval", etiquetas=["eval"], modelo=llm.modelo
         ) as raiz:
             final = cast("Estado", await grafo.ainvoke(estado_inicial(pregunta)))  # pyright: ignore[reportUnknownMemberType]
             raiz.cerrar(respuesta_final(final), llamadas=final["llamadas"])

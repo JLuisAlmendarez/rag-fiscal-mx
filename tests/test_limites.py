@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from app.busqueda import Conexion
-from app.limites import Cuota, registrar, revisar
+from app.limites import Cuota, Gasto, registrar, revisar
 
 pytestmark = pytest.mark.integration
 
@@ -26,7 +26,7 @@ def conn(url_migrada: str) -> Iterator[Conexion]:
 
 def _preguntas(conn: Conexion, usuario: str, *minutos_atras: int, costo: float = 0.001) -> None:
     for m in minutos_atras:
-        registrar(conn, usuario, costo, 1, AHORA - timedelta(minutes=m))
+        registrar(conn, usuario, Gasto("claude-haiku-5-5", costo, 1), AHORA - timedelta(minutes=m))
 
 
 def test_sin_consumo_puede_preguntar(conn: Conexion) -> None:
@@ -71,3 +71,14 @@ def test_cada_usuario_lleva_su_cuenta(conn: Conexion) -> None:
     _preguntas(conn, "ana", 1, 2, 3)
     assert revisar(conn, "ana", "usuario", CUOTA, AHORA) is not None
     assert revisar(conn, "carla", "usuario", CUOTA, AHORA) is None
+
+
+def test_el_consumo_guarda_el_modelo_y_los_limites_suman_todos(conn: Conexion) -> None:
+    registrar(conn, "ana", Gasto("gpt-6-luna", 0.006, 2), AHORA - timedelta(minutes=5))
+    registrar(conn, "ana", Gasto("claude-haiku-5-5", 0.006, 1), AHORA - timedelta(minutes=4))
+    filas = conn.execute(
+        "SELECT modelo, llamadas FROM consumo WHERE usuario = 'ana' ORDER BY creado_en"
+    ).fetchall()
+    assert filas == [("gpt-6-luna", 2), ("claude-haiku-5-5", 1)]
+    # 0.012 USD entre los dos modelos pasa el tope de 0.01: el límite es del usuario
+    assert revisar(conn, "ana", "usuario", CUOTA, AHORA) is not None
