@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
-        lint format typecheck test test-int check eval-comparar eval-busqueda probar-llm agente clean
+        lint format typecheck test test-int check eval-comparar eval-busqueda probar-llm agente grafo ui clean
 
 COMPOSE := docker compose
 
@@ -18,8 +18,8 @@ env: ## Crea .env con secretos aleatorios (no sobrescribe uno existente)
 
 ## ---------- Servicios (Docker) ----------
 
-up: ## Levanta Postgres de la app y Langfuse en segundo plano
-	$(COMPOSE) up -d
+up: ## Levanta Postgres, Chainlit (http://localhost:8000) y Langfuse; reconstruye si cambió el código
+	$(COMPOSE) up -d --build
 
 down: ## Detiene los servicios (los datos se conservan en los volúmenes)
 	$(COMPOSE) down
@@ -84,6 +84,12 @@ probar-llm: ## Dos llamadas reales a Claude: respuesta, tokens, costo y caché (
 
 agente: ## Pregunta al agente y muestra cada paso: make agente P="¿Tasa general del IVA?"
 	uv run python -m app.agente "$(P)"
+
+grafo: ## Imprime el diagrama Mermaid del grafo (pégalo en mermaid.live); no gasta nada
+	uv run python -m app.agente --grafo
+
+ui: ## Chainlit fuera de Docker para desarrollar, con recarga al editar (para antes: docker compose stop ui)
+	uv run chainlit run src/ui/chat.py -w
 
 ## ---------- Ayuda ----------
 

@@ -7,11 +7,20 @@ from typing import cast
 
 import pytest
 
-from app.agente import Estado, Limites, construir_grafo, estado_inicial, respuesta_final
+from app.agente import (
+    Estado,
+    InicioNodo,
+    Limites,
+    construir_grafo,
+    dibujar_grafo,
+    estado_inicial,
+    respuesta_final,
+)
 from app.agente.grafo import AVISO_NO_EJECUTADA, MENSAJE_TOPE
 from app.llm import (
     Evento,
     Fin,
+    FragmentoTexto,
     Herramienta,
     LlamadaHerramienta,
     Mensaje,
@@ -70,7 +79,16 @@ class LLMFalso:
         max_tokens: int | None = None,
         usar_herramientas: bool = True,
     ) -> AsyncIterator[Evento]:
-        yield Fin(await self.chat(sistema=sistema, mensajes=mensajes))
+        r = await self.chat(
+            sistema=sistema,
+            mensajes=mensajes,
+            herramientas=herramientas,
+            max_tokens=max_tokens,
+            usar_herramientas=usar_herramientas,
+        )
+        for palabra in r.texto.split(" ") if r.texto else []:
+            yield FragmentoTexto(palabra + " ")
+        yield Fin(r)
 
 
 @dataclass
@@ -199,3 +217,24 @@ def test_la_forma_del_grafo() -> None:
     grafo = construir_grafo(LLMFalso([]), [(BUSCAR, BuscarFalso())], "sistema")
     dibujo = grafo.get_graph()
     assert set(dibujo.nodes) == {"__start__", "agente", "herramientas", "cerrar", "__end__"}
+
+
+def test_eventos_de_streaming() -> None:
+    llm = LLMFalso([pide("a"), texto("Dice LIVA 1.")])
+    grafo = construir_grafo(llm, [(BUSCAR, BuscarFalso())], "sistema")
+
+    async def eventos() -> list[object]:
+        flujo = grafo.astream(estado_inicial("¿?"), stream_mode="custom")  # pyright: ignore[reportUnknownMemberType]
+        return [e async for e in flujo]
+
+    recibidos = asyncio.run(eventos())
+    nodos = [e.nodo for e in recibidos if isinstance(e, InicioNodo)]
+    texto_recibido = "".join(e.texto for e in recibidos if isinstance(e, FragmentoTexto))
+    assert nodos == ["agente", "herramientas", "agente"]
+    assert texto_recibido.strip() == "Dice LIVA 1."
+
+
+def test_dibujo_mermaid() -> None:
+    dibujo = dibujar_grafo()
+    for nodo in ("agente", "herramientas", "cerrar"):
+        assert nodo in dibujo

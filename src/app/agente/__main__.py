@@ -2,6 +2,7 @@
 
 Uso: make agente P="¿Cuál es el plazo para la devolución del IVA?"
      (o: uv run python -m app.agente "…")
+     make grafo   (imprime el diagrama Mermaid del grafo; no necesita llaves)
 
 Necesita Postgres con los datos ingestados, ANTHROPIC_API_KEY y VOYAGE_API_KEY.
 Con Haiku, una pregunta cuesta del orden de una décima de centavo.
@@ -9,22 +10,14 @@ Con Haiku, una pregunta cuesta del orden de una décima de centavo.
 
 import argparse
 import asyncio
-import re
 import sys
 from typing import cast
 
-import psycopg
-
-from app.agente.grafo import Estado, Limites, construir_grafo, estado_inicial, respuesta_final
-from app.agente.prompt import SISTEMA
-from app.busqueda import VoyageReranker
+from app.agente.fabrica import ConfiguracionAgenteError, conectar, crear_agente
+from app.agente.grafo import Estado, dibujar_grafo, estado_inicial, respuesta_final
 from app.config import Settings, get_settings
-from app.ingest.embeddings import VoyageEmbedder
-from app.llm import LlamadaHerramienta, LLMError, Mensaje, ResultadoHerramienta, crear_llm
-from app.tools.buscar import HERRAMIENTA as BUSCAR
-from app.tools.buscar import Buscador
-
-_REFERENCIA = re.compile(r"^\[([^\]]+)\]", re.MULTILINE)
+from app.llm import LlamadaHerramienta, LLMError, Mensaje, ResultadoHerramienta
+from app.tools.buscar import referencias
 
 
 def _paso(nodo: str, cambio: dict[str, object]) -> None:
@@ -37,30 +30,15 @@ def _paso(nodo: str, cambio: dict[str, object]) -> None:
                 if b.es_error:
                     print(f"  [{nodo}] error: {b.contenido}")
                 else:
-                    refs = ", ".join(dict.fromkeys(_REFERENCIA.findall(b.contenido)))
-                    print(f"  [{nodo}] trajo: {refs or 'sin resultados'}")
+                    print(f"  [{nodo}] trajo: {', '.join(referencias(b.contenido)) or 'nada'}")
     if cierre := cambio.get("cierre"):
         print(f"  [{nodo}] se cerró por {cierre}")
 
 
 async def preguntar(pregunta: str, settings: Settings) -> int:
-    llave_voyage = settings.voyage_api_key.get_secret_value() if settings.voyage_api_key else ""
-    if not llave_voyage:
-        print("Falta VOYAGE_API_KEY en .env.", file=sys.stderr)
-        return 1
-    llm = crear_llm(settings)
-    with psycopg.connect(settings.database_url) as conn:
-        buscador = Buscador(
-            conn,
-            VoyageEmbedder(llave_voyage, settings.voyage_model, settings.embedding_dim),
-            VoyageReranker(llave_voyage, settings.voyage_rerank_model),
-            candidatos=settings.rerank_candidates,
-            k=settings.rerank_top_k,
-        )
-        limites = Limites(settings.max_tool_calls, settings.tope_pregunta_usd)
-        grafo = construir_grafo(llm, [(BUSCAR, buscador)], SISTEMA, limites)
-
-        print(f"Pregunta: {pregunta}\nModelo: {llm.modelo}\n")
+    with conectar(settings) as conn:
+        grafo = crear_agente(settings, conn)
+        print(f"Pregunta: {pregunta}\nModelo: {settings.anthropic_model}\n")
         final = estado_inicial(pregunta)
         # "updates": lo que agrega cada nodo (para ver los pasos); "values": el estado completo.
         flujo = grafo.astream(final, stream_mode=["updates", "values"])  # pyright: ignore[reportUnknownMemberType]
@@ -83,11 +61,17 @@ async def preguntar(pregunta: str, settings: Settings) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.agente", description=__doc__)
-    parser.add_argument("pregunta", help="la pregunta, entre comillas")
+    parser.add_argument("pregunta", nargs="?", help="la pregunta, entre comillas")
+    parser.add_argument("--grafo", action="store_true", help="imprime el diagrama Mermaid")
     args = parser.parse_args(argv)
+    if args.grafo:
+        print(dibujar_grafo())
+        return 0
+    if not args.pregunta:
+        parser.error("falta la pregunta")
     try:
         return asyncio.run(preguntar(args.pregunta, get_settings()))
-    except LLMError as e:
+    except (LLMError, ConfiguracionAgenteError) as e:
         print(e, file=sys.stderr)
         return 1
 

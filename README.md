@@ -16,7 +16,7 @@ Estado: fases 0 (base) y 1 (ingesta) terminadas; **fase 2** (búsqueda) en curso
 make install    # dependencias + hook de pre-commit
 make env        # crea .env; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
                 # (la de Voyage se crea en MongoDB Atlas)
-make up         # Postgres de la app + Langfuse
+make up         # Postgres de la app, Chainlit (http://localhost:8000) y Langfuse
 make migrate    # aplica migrations/
 make ingest     # PDFs → chunks, vectores (Voyage) y aristas en Postgres
 ```

@@ -13,21 +13,28 @@ Límites por pregunta (la arista condicional los revisa antes de ejecutar nada):
 `cerrar` responde las llamadas pendientes con un aviso (la API exige un resultado por cada
 llamada) y, si fue por límite de llamadas, pide a Claude una respuesta final sin
 herramientas. Si fue por tope de gasto no gasta más: da un mensaje fijo.
+
+Streaming: los nodos emiten eventos `custom` de LangGraph (`InicioNodo` al empezar y
+`FragmentoTexto` conforme Claude escribe). Quien corre el grafo con
+`stream_mode=["custom", ...]` los recibe (Chainlit); con `ainvoke` no cuestan nada.
 """
 
 import asyncio
 import operator
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, TypedDict, cast
 
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from app.llm import (
     ClienteLLM,
+    Fin,
     Herramienta,
     LlamadaHerramienta,
+    LLMError,
     Mensaje,
     Respuesta,
     ResultadoHerramienta,
@@ -58,6 +65,9 @@ class Estado(TypedDict):
     cierre: Cierre | None  # sin reductor: el último valor gana
 
 
+type Grafo = CompiledStateGraph[Estado, None, Estado, Estado]
+
+
 def estado_inicial(pregunta: str) -> Estado:
     return {
         "mensajes": [Mensaje.usuario(pregunta)],
@@ -72,6 +82,13 @@ def respuesta_final(estado: Estado) -> str:
     """El texto del último turno del asistente: lo que se le muestra al usuario."""
     ultimo = estado["mensajes"][-1]
     return "".join(b.texto for b in ultimo.bloques if isinstance(b, Texto))
+
+
+@dataclass(frozen=True)
+class InicioNodo:
+    """Evento de streaming: el nodo `nodo` empezó a ejecutarse."""
+
+    nodo: str
 
 
 @dataclass(frozen=True)
@@ -100,7 +117,7 @@ def construir_grafo(
     herramientas: Sequence[tuple[Herramienta, Ejecutor]],
     sistema: str,
     limites: Limites | None = None,
-) -> CompiledStateGraph[Estado, None, Estado, Estado]:
+) -> "Grafo":
     """El grafo compilado. `herramientas`: cada definición con la función que la ejecuta."""
     limites = limites or Limites()
     definiciones = tuple(h for h, _ in herramientas)  # orden fijo: si cambia, se rompe la caché
@@ -111,9 +128,21 @@ def construir_grafo(
 
     # Los nodos reciben el estado en un parámetro que debe llamarse `state`: así lo exigen
     # los tipos de LangGraph para reconocer la firma del nodo.
+    async def llamar(mensajes: Sequence[Mensaje], usar: bool = True) -> Respuesta:
+        """Llama a Claude en streaming y reenvía cada fragmento de texto como evento."""
+        escribir = get_stream_writer()
+        flujo = llm.chat_stream(
+            sistema=sistema, mensajes=mensajes, herramientas=definiciones, usar_herramientas=usar
+        )
+        async for evento in flujo:
+            if isinstance(evento, Fin):
+                return evento.respuesta
+            escribir(evento)  # FragmentoTexto
+        raise LLMError("El stream terminó sin respuesta final.")
+
     async def agente(state: Estado) -> dict[str, object]:
-        r = await llm.chat(sistema=sistema, mensajes=state["mensajes"], herramientas=definiciones)
-        return contabilizar(r)
+        get_stream_writer()(InicioNodo("agente"))
+        return contabilizar(await llamar(state["mensajes"]))
 
     async def ejecutar(llamada: LlamadaHerramienta) -> ResultadoHerramienta:
         ejecutor = ejecutores.get(llamada.nombre)
@@ -127,11 +156,13 @@ def construir_grafo(
             return ResultadoHerramienta(llamada.id, str(e), es_error=True)
 
     async def herramientas_nodo(state: Estado) -> dict[str, object]:
+        get_stream_writer()(InicioNodo("herramientas"))
         pedidas = _pedidas(state)
         resultados = await asyncio.gather(*(ejecutar(p) for p in pedidas))
         return {"mensajes": [Mensaje.resultados(resultados)], "llamadas": len(pedidas)}
 
     async def cerrar(state: Estado) -> dict[str, object]:
+        get_stream_writer()(InicioNodo("cerrar"))
         motivo = _motivo_cierre(state, limites)
         pendientes: Sequence[ResultadoHerramienta] = [
             ResultadoHerramienta(p.id, AVISO_NO_EJECUTADA, es_error=True) for p in _pedidas(state)
@@ -140,12 +171,7 @@ def construir_grafo(
             fijo = Mensaje("asistente", (Texto(MENSAJE_TOPE),))
             return {"mensajes": [Mensaje.resultados(pendientes), fijo], "cierre": motivo}
         aviso = Mensaje("usuario", (*pendientes, Texto(INSTRUCCION_CIERRE)))
-        r = await llm.chat(
-            sistema=sistema,
-            mensajes=[*state["mensajes"], aviso],
-            herramientas=definiciones,
-            usar_herramientas=False,
-        )
+        r = await llamar([*state["mensajes"], aviso], usar=False)
         return {**contabilizar(r), "mensajes": [aviso, r.mensaje], "cierre": motivo}
 
     def siguiente(state: Estado) -> Literal["herramientas", "cerrar", "fin"]:
@@ -169,3 +195,10 @@ def construir_grafo(
     # Cada vuelta son 2 pasos (agente + herramientas), más el cierre y holgura.
     compilado = g.compile()  # pyright: ignore[reportUnknownMemberType]
     return compilado.with_config(recursion_limit=2 * limites.max_llamadas + 6)
+
+
+def dibujar_grafo() -> str:
+    """El diagrama Mermaid del grafo, generado del mismo código que corre."""
+    # Dibujar no ejecuta nodos: no hace falta un LLM ni herramientas reales.
+    grafo = construir_grafo(cast("ClienteLLM", None), [], "")
+    return grafo.get_graph().draw_mermaid()

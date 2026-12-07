@@ -5,6 +5,7 @@ El SDK de Voyage y psycopg son síncronos: la búsqueda corre en un hilo aparte
 """
 
 import asyncio
+import re
 from collections.abc import Sequence
 from typing import Protocol
 
@@ -72,6 +73,16 @@ class Buscador:
             raise  # llave inválida: fallaría siempre, que se detenga
         except voyageai.error.VoyageError as e:
             raise HerramientaError(f"La búsqueda falló: {e}") from e
+
+
+# El encabezado que escribe `formatear`: "[LISR 93] (ley) ...". Exigir " (" después del
+# corchete evita confundirlo con texto de la ley que empieza con "[…]".
+_REFERENCIA = re.compile(r"^\[([^\]]+)\] \(", re.MULTILINE)
+
+
+def referencias(salida: str) -> list[str]:
+    """Los artículos que trajo una salida de `buscar`, sin repetir y en orden."""
+    return list(dict.fromkeys(_REFERENCIA.findall(salida)))
 
 
 def formatear(resultados: Sequence[Resultado]) -> str:

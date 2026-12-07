@@ -10,7 +10,7 @@ import voyageai.error
 from app.busqueda import Conexion, Resultado, vector_sql
 from app.tools import buscar as modulo
 from app.tools.base import HerramientaError
-from app.tools.buscar import Buscador, formatear
+from app.tools.buscar import Buscador, formatear, referencias
 
 
 def resultado(ordenamiento: str, articulo: str, nivel: str = "ley") -> Resultado:
@@ -61,6 +61,12 @@ def test_formatear() -> None:
     assert salida.startswith("[LISR 93] (ley) LISR › Artículo 93\nTexto de LISR 93.")
     assert "[RLISR 155] (reglamento)" in salida
     assert formatear([]) == "Sin resultados."
+
+
+def test_referencias_ignora_corchetes_del_texto() -> None:
+    salida = formatear([resultado("CFF", "22"), resultado("CFF", "22-A"), resultado("CFF", "22")])
+    salida += "\n[…] texto de la ley que empieza con corchetes"
+    assert referencias(salida) == ["CFF 22", "CFF 22-A"]
 
 
 def test_usa_candidatos_y_k(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,6 +1,7 @@
 # Entorno local (y, después, el mismo archivo en la VM de Compute Engine).
-#   docker compose up -d           -> Postgres de la app + Langfuse
+#   docker compose up -d --build   -> Postgres de la app, Chainlit y Langfuse
 #   docker compose run --rm migrate -> crea/actualiza las tablas
+# Chainlit: http://localhost:8000  (solo en esta máquina: todavía no tiene autenticación)
 # Langfuse: http://localhost:3000  (usuario y llaves del proyecto salen de .env)
 #
 # Todo lo que no es la UI de Langfuse queda en 127.0.0.1.
@@ -72,6 +73,26 @@ services:
       db:
         condition: service_healthy
     profiles: ["tools"]
+
+  ui:
+    build: .
+    restart: unless-stopped
+    command: ["chainlit", "run", "src/ui/chat.py", "--host", "0.0.0.0", "--port", "8000", "--headless"]
+    # Solo las variables que usa el agente (salen de .env): el contenedor no recibe las
+    # contraseñas de Langfuse ni de los demás servicios. Dentro de Docker la base es
+    # `db:5432`, no localhost:5433.
+    environment:
+      DATABASE_URL: postgresql://rag:${APP_DB_PASSWORD}@db:5432/rag
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY}
+      VOYAGE_MODEL: ${VOYAGE_MODEL:-voyage-4-large}
+      VOYAGE_RERANK_MODEL: ${VOYAGE_RERANK_MODEL:-rerank-3}
+    ports:
+      - 127.0.0.1:8000:8000
+    depends_on:
+      db:
+        condition: service_healthy
 
   # ---------- Langfuse (self-hosted, v4) ----------
   langfuse-web:

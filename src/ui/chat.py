@@ -1,0 +1,209 @@
+# Chainlit no publica tipos completos (decoradores y user_session salen "parcialmente
+# desconocidos"): solo esa regla se apaga en este archivo; el resto de strict sigue activo.
+# pyright: reportUnknownMemberType=false
+"""Chainlit: el agente en el navegador, con cada nodo del grafo como un paso visible.
+
+Uso: make ui   (o: uv run chainlit run src/ui/chat.py -w)
+
+Qué se ve por pregunta:
+- Un paso por nodo, en el orden en que corre: `agente` (qué pidió, tiempo, costo y caché),
+  `herramientas` (cada `buscar` con su consulta, los artículos que trajo y el texto) y,
+  si hubo, `cerrar`.
+- La respuesta, en streaming conforme Claude la escribe.
+- Al final: llamadas a herramientas, costo y tiempo de la pregunta.
+
+El archivo no se llama app.py: Chainlit agrega esta carpeta al path y `app.py` taparía el
+paquete `app`.
+"""
+
+from dataclasses import dataclass, field
+from time import perf_counter
+from typing import Literal, cast
+
+import chainlit as cl
+from chainlit.data.base import BaseDataLayer
+
+from app.agente import (
+    ConfiguracionAgenteError,
+    Estado,
+    Grafo,
+    InicioNodo,
+    conectar,
+    crear_agente,
+    estado_inicial,
+    respuesta_final,
+)
+from app.busqueda import Conexion
+from app.config import get_settings
+from app.llm import (
+    FragmentoTexto,
+    LlamadaHerramienta,
+    LLMError,
+    Mensaje,
+    ResultadoHerramienta,
+    Uso,
+)
+from app.tools.buscar import referencias
+
+type TipoPaso = Literal["llm", "tool", "run"]
+TIPOS: dict[str, TipoPaso] = {"agente": "llm", "herramientas": "tool", "cerrar": "run"}
+MOTIVOS = {
+    "limite_llamadas": "Se alcanzó el límite de búsquedas: respondió con lo encontrado.",
+    "tope_gasto": "Se alcanzó el tope de gasto por pregunta: no se gastó más.",
+}
+
+
+# --- Sesión -------------------------------------------------------------------------
+
+
+@cl.data_layer
+def sin_historial() -> BaseDataLayer:
+    """Sin capa de datos: Chainlit no guarda historial de chats.
+
+    Si no se declara, Chainlit ve DATABASE_URL (que es la base de la app) e intenta guardar
+    ahí sus propias tablas con asyncpg. El historial con memoria llega en la tarea 9, con el
+    checkpointer de LangGraph.
+    """
+    return cast("BaseDataLayer", None)
+
+
+@cl.on_chat_start
+async def inicio() -> None:
+    settings = get_settings()
+    try:
+        conn = await cl.make_async(conectar)(settings)
+        grafo = crear_agente(settings, conn)
+    except (ConfiguracionAgenteError, LLMError) as e:
+        await cl.Message(content=f"No pude iniciar el agente: {e}").send()
+        return
+    cl.user_session.set("conn", conn)
+    cl.user_session.set("grafo", grafo)
+
+
+@cl.on_chat_end
+async def fin() -> None:
+    conn = cast("Conexion | None", cl.user_session.get("conn"))
+    if conn is not None:
+        conn.close()
+
+
+# --- Una pregunta -------------------------------------------------------------------
+
+
+@cl.on_message
+async def pregunta(mensaje: cl.Message) -> None:
+    grafo = cast("Grafo | None", cl.user_session.get("grafo"))
+    if grafo is None:
+        await cl.Message(content="El agente no está disponible; revisa la configuración.").send()
+        return
+    pantalla = Pantalla()
+    inicio_pregunta = perf_counter()
+    final = estado_inicial(mensaje.content)
+    try:
+        flujo = grafo.astream(final, stream_mode=["custom", "updates", "values"])  # pyright: ignore[reportUnknownMemberType]
+        async for modo, datos in flujo:
+            if modo == "custom":
+                if isinstance(datos, InicioNodo):
+                    await pantalla.abrir_paso(datos.nodo)
+                elif isinstance(datos, FragmentoTexto):
+                    await pantalla.escribir(datos.texto)
+            elif modo == "updates":
+                for nodo, cambio in cast("dict[str, dict[str, object]]", datos).items():
+                    await pantalla.cerrar_paso(nodo, cambio)
+            else:
+                final = cast("Estado", datos)
+    except LLMError as e:
+        await cl.Message(content=f"Hubo un error con el modelo: {e}").send()
+        return
+    await pantalla.terminar(final, perf_counter() - inicio_pregunta)
+
+
+@dataclass
+class Pantalla:
+    """Lo que se va mostrando mientras corre una pregunta."""
+
+    paso: cl.Step | None = None
+    inicio_paso: float = 0.0
+    texto: cl.Message | None = None  # lo que Claude va escribiendo en este turno
+    consultas: dict[str, str] = field(default_factory=lambda: {})  # id de llamada → consulta
+
+    async def abrir_paso(self, nodo: str) -> None:
+        self.paso = cl.Step(name=nodo, type=TIPOS.get(nodo, "run"))
+        self.inicio_paso = perf_counter()
+        await self.paso.send()
+
+    async def escribir(self, fragmento: str) -> None:
+        if self.texto is None:
+            self.texto = cl.Message(content="")
+        await self.texto.stream_token(fragmento)
+
+    async def cerrar_paso(self, nodo: str, cambio: dict[str, object]) -> None:
+        if self.paso is None:  # no debería pasar: cada nodo avisa al empezar
+            await self.abrir_paso(nodo)
+        paso = cast("cl.Step", self.paso)
+        segundos = perf_counter() - self.inicio_paso
+        mensajes = cast("list[Mensaje]", cambio.get("mensajes", []))
+
+        lineas: list[str] = []
+        if motivo := cambio.get("cierre"):
+            lineas.append(MOTIVOS.get(str(motivo), str(motivo)))
+        pidio = False
+        for m in mensajes:
+            for b in m.bloques:
+                if isinstance(b, LlamadaHerramienta) and m.rol == "asistente":
+                    pidio = True
+                    consulta = str(b.argumentos.get("consulta", dict(b.argumentos)))
+                    self.consultas[b.id] = consulta
+                    lineas.append(f"Pide `{b.nombre}`: «{consulta}»")
+                elif isinstance(b, ResultadoHerramienta) and nodo == "herramientas":
+                    await self._resultado(paso, b)
+        # Lo que escribió antes de pedir herramientas no es la respuesta: sale del chat y
+        # queda dentro del paso.
+        if pidio and (previo := await self._quitar_texto()):
+            lineas.insert(0, f"Escribió antes de buscar: {previo}")
+        if nodo == "herramientas":
+            lineas.append(f"{segundos:.1f} s")
+        else:
+            lineas.append(_metricas(segundos, cambio))
+        paso.output = "\n\n".join(lineas)
+        await paso.update()
+        self.paso = None
+
+    async def terminar(self, final: Estado, segundos: float) -> None:
+        """Cierra la respuesta (o la muestra si no hubo streaming) y agrega el resumen."""
+        resumen = (
+            f"\n\n---\n*{final['llamadas']} búsquedas · {final['costo_usd']:.4f} USD · "
+            f"{segundos:.1f} s*"
+        )
+        if self.texto is None:  # p. ej., el cierre por tope: mensaje fijo, sin streaming
+            self.texto = cl.Message(content=respuesta_final(final))
+            await self.texto.send()
+        await self.texto.stream_token(resumen)
+        await self.texto.update()
+
+    async def _quitar_texto(self) -> str:
+        if self.texto is None:
+            return ""
+        previo = self.texto.content.strip()
+        await self.texto.remove()
+        self.texto = None
+        return previo
+
+    async def _resultado(self, padre: cl.Step, r: ResultadoHerramienta) -> None:
+        if r.es_error:
+            nombre = "buscar → error"
+        else:
+            nombre = f"buscar → {', '.join(referencias(r.contenido)) or 'nada'}"
+        hijo = cl.Step(name=nombre, type="tool", parent_id=padre.id, show_input="text")
+        hijo.input = self.consultas.get(r.id, "")
+        hijo.output = r.contenido
+        await hijo.send()
+
+
+def _metricas(segundos: float, cambio: dict[str, object]) -> str:
+    u = cast("Uso", cambio.get("uso", Uso()))
+    costo = cast("float", cambio.get("costo_usd", 0.0))
+    return (
+        f"{segundos:.1f} s · {costo:.5f} USD · caché leída {u.cache_lectura} · "
+        f"escrita {u.cache_escritura} · salida {u.salida} tokens"
+    )
