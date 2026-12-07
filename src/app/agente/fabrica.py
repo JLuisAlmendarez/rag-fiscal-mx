@@ -14,6 +14,7 @@ from app.ingest.embeddings import VoyageEmbedder
 from app.llm import ClienteLLM, crear_llm
 from app.tools.buscar import HERRAMIENTA as BUSCAR
 from app.tools.buscar import Buscador
+from app.tools.normas import Normas
 
 
 class ConfiguracionAgenteError(Exception):
@@ -39,4 +40,6 @@ def crear_agente(settings: Settings, conn: Conexion, llm: ClienteLLM | None = No
         k=settings.rerank_top_k,
     )
     limites = Limites(settings.max_tool_calls, settings.tope_pregunta_usd)
-    return construir_grafo(llm or crear_llm(settings), [(BUSCAR, buscador)], SISTEMA, limites)
+    # Orden fijo: las definiciones forman parte del prefijo de la caché de prompt.
+    herramientas = [(BUSCAR, buscador), *Normas(conn).herramientas()]
+    return construir_grafo(llm or crear_llm(settings), herramientas, SISTEMA, limites)

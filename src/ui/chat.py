@@ -7,7 +7,7 @@ Uso: make ui   (o: uv run chainlit run src/ui/chat.py -w)
 
 Qué se ve por pregunta:
 - Un paso por nodo, en el orden en que corre: `agente` (qué pidió, tiempo, costo y caché),
-  `herramientas` (cada `buscar` con su consulta, los artículos que trajo y el texto) y,
+  `herramientas` (cada llamada con lo que pidió, los artículos que trajo y el texto) y,
   si hubo, `cerrar`.
 - La respuesta, en streaming conforme Claude la escribe.
 - Al final: llamadas a herramientas, costo y tiempo de la pregunta.
@@ -125,7 +125,8 @@ class Pantalla:
     paso: cl.Step | None = None
     inicio_paso: float = 0.0
     texto: cl.Message | None = None  # lo que Claude va escribiendo en este turno
-    consultas: dict[str, str] = field(default_factory=lambda: {})  # id de llamada → consulta
+    # id de llamada → (herramienta, lo que pidió), para rotular cada resultado
+    pedidas: dict[str, tuple[str, str]] = field(default_factory=lambda: {})
 
     async def abrir_paso(self, nodo: str) -> None:
         self.paso = cl.Step(name=nodo, type=TIPOS.get(nodo, "run"))
@@ -152,15 +153,15 @@ class Pantalla:
             for b in m.bloques:
                 if isinstance(b, LlamadaHerramienta) and m.rol == "asistente":
                     pidio = True
-                    consulta = str(b.argumentos.get("consulta", dict(b.argumentos)))
-                    self.consultas[b.id] = consulta
-                    lineas.append(f"Pide `{b.nombre}`: «{consulta}»")
+                    pedido = _pedido(b)
+                    self.pedidas[b.id] = (b.nombre, pedido)
+                    lineas.append(f"Pide `{b.nombre}`: {pedido}")
                 elif isinstance(b, ResultadoHerramienta) and nodo == "herramientas":
                     await self._resultado(paso, b)
         # Lo que escribió antes de pedir herramientas no es la respuesta: sale del chat y
         # queda dentro del paso.
         if pidio and (previo := await self._quitar_texto()):
-            lineas.insert(0, f"Escribió antes de buscar: {previo}")
+            lineas.insert(0, f"Escribió antes de pedir herramientas: {previo}")
         if nodo == "herramientas":
             lineas.append(f"{segundos:.1f} s")
         else:
@@ -190,14 +191,25 @@ class Pantalla:
         return previo
 
     async def _resultado(self, padre: cl.Step, r: ResultadoHerramienta) -> None:
+        herramienta, pedido = self.pedidas.get(r.id, ("herramienta", ""))
         if r.es_error:
-            nombre = "buscar → error"
+            nombre = f"{herramienta} → error"
         else:
-            nombre = f"buscar → {', '.join(referencias(r.contenido)) or 'nada'}"
+            nombre = f"{herramienta} → {', '.join(referencias(r.contenido)) or 'nada'}"
         hijo = cl.Step(name=nombre, type="tool", parent_id=padre.id, show_input="text")
-        hijo.input = self.consultas.get(r.id, "")
+        hijo.input = pedido
         hijo.output = r.contenido
         await hijo.send()
+
+
+def _pedido(llamada: LlamadaHerramienta) -> str:
+    """Lo que pidió el agente, legible: «consulta» para buscar, "LISR 93" para las demás."""
+    a = llamada.argumentos
+    if "consulta" in a:
+        return f"«{a['consulta']}»"
+    if "ordenamiento" in a and "articulo" in a:
+        return f"{a['ordenamiento']} {a['articulo']}"
+    return str(dict(a))
 
 
 def _metricas(segundos: float, cambio: dict[str, object]) -> str:
