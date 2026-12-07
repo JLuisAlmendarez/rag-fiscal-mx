@@ -1,56 +1,199 @@
 # rag-fiscal-mx
 
-RAG agéntico sobre el CFF, la LISR y la LIVA y sus tres reglamentos. El agente sigue las
-referencias de reglamento a ley y responde distinguiendo qué dice cada nivel.
+Agente de RAG sobre el derecho fiscal federal mexicano: el Código Fiscal de la Federación
+(CFF), la Ley del ISR (LISR), la Ley del IVA (LIVA) y sus tres reglamentos. Contesta en
+español citando el artículo de cada dato, distingue lo que dice la ley de lo que agrega el
+reglamento y dice "no lo encontré" cuando la respuesta no está en esas seis normas.
 
-Estado: fases 0 (base) y 1 (ingesta) terminadas; **fase 2** (búsqueda) en curso.
+Estado: fases 0 (base), 1 (ingesta), 2 (búsqueda) y 3 (agente e interfaz) terminadas. La
+fase 4 (Resolución Miscelánea Fiscal) está aplazada hasta la RMF 2027; lo siguiente es
+desplegar en una VM de GCP.
+
+## Resultados
+
+Golden set de 30 preguntas verificables, con Claude Haiku 5.5 como modelo del agente y del
+juez. Corrida del 2026-12-07.
+
+| Criterio de éxito | Umbral | Agente |
+|---|---|---|
+| Jerarquía ley / reglamento* (aproximada) | 100% | 11/11 |
+| Fuera de alcance* ("no lo encontré") | 100% | 4/5 (G23, caso conocido) |
+| Premisa falsa corregida* | 100% | 5/5 |
+| Disclaimer presente* | 100% | 30/30 |
+| Hit: encontró el artículo clave | ≥ 85% | 25/25 |
+| Faithfulness (DeepEval) | ≥ 0.85 | 0.98 |
+| Answer relevancy (DeepEval) | ≥ 0.80 | 0.95 |
+| Llamadas a herramientas | ≤ 3 de promedio | 1.8 |
+| Latencia p95 | < 20 s | 11.3 s |
+
+\* No negociables.
+
+El agente contra un RAG de una sola llamada (las mismas 30 preguntas, misma corrida):
+
+| | rag_rerank | agente |
+|---|---|---|
+| Aciertos (valor esperado en la respuesta) | 25/30 | **29/30** |
+| Hit | 23/25 | **25/25** |
+| Costo por pregunta | ~0.001 USD | ~0.002 USD |
+
+Los tres modos con juez, en una muestra de 5 casos (G01, G04, G13, G18 y G27):
+
+| | rag_vector | rag_rerank | agente |
+|---|---|---|---|
+| Aciertos | 2/5 | 4/5 | **5/5** |
+| Hit | 3/5 | 4/5 | **5/5** |
+| Faithfulness | 0.93 | 0.97 | **1.00** |
+| Answer relevancy | 0.91 | 0.87 | 0.89 |
+
+Cada paso acierta más y se apega más a lo que leyó. Solo el agente encuentra un artículo
+derogado (G18): lo pide por número en lugar de buscarlo por parecido.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    U[Usuario] --> CL[Chainlit :8000<br/>login y límites]
+    P[Otro programa] --> API[FastAPI :8001<br/>POST /query]
+    CL --> G[Agente<br/>LangGraph]
+    API --> G
+    G <--> C[Claude Haiku 5.5]
+    G --> T[Herramientas]
+    T --> V[Voyage<br/>embeddings y rerank]
+    T --> PG[(Postgres + pgvector<br/>chunks y grafo de referencias)]
+    G -. trazas .-> LF[Langfuse]
+```
+
+El agente es un grafo de LangGraph, sin LangChain:
+
+```mermaid
+flowchart TD
+    S([inicio]) --> PR[preparar<br/>recorta el historial,<br/>reinicia los límites]
+    PR --> A[agente<br/>Claude decide]
+    A -- pide herramientas --> H[herramientas]
+    H --> A
+    A -- pasaría un límite --> CE[cerrar<br/>respuesta sin herramientas]
+    A -- responde --> F([fin])
+    CE --> F
+```
+
+Herramientas:
+
+| Herramienta | Qué hace |
+|---|---|
+| `buscar` | Por tema: los 30 más parecidos del vector, reordenados por `rerank-3`, se queda con 5 |
+| `buscar_articulo` | El texto completo de un artículo por número; marca los derogados |
+| `reglamentacion_de` | De un artículo de ley, los artículos de reglamento que lo desarrollan |
+| `ley_de` | De un artículo de reglamento, los de ley en que se apoya |
+
+Las dos últimas recorren la tabla `referencias`: un grafo de citas entre artículos que se
+extrae del texto en la ingesta. Límites por pregunta: 5 llamadas a herramientas y 0.05 USD.
+
+Decisiones principales (el detalle está en el doc de arquitectura):
+
+- **Capa `llm/` propia:** `chat()` y `chat_stream()` asíncronos, caché de prompt y costo en
+  dólares por llamada. El agente, las evals y el juez de DeepEval la usan; cambiar de
+  proveedor es escribir un adaptador.
+- **Memoria por chat** con el checkpointer de LangGraph. Recuerda pregunta y respuesta de
+  los últimos 6 turnos, sin los resultados de herramientas, para que el costo no crezca con
+  cada turno.
+- **Langfuse autohospedado** en lugar de LangSmith: las preguntas pueden traer RFC o montos,
+  y no salen de la máquina. RFC, CURP, correos, teléfonos, CLABE y tarjetas se enmascaran
+  antes de llegar a Langfuse.
+- **Usuarios en Postgres** con scrypt (biblioteca estándar), compartidos por Chainlit y la
+  API, con límites de preguntas por hora y gasto por día para el rol `usuario`.
 
 ## Requisitos
 
 - [uv](https://docs.astral.sh/uv/) y Python 3.13
 - Docker con Compose v2 (Langfuse pide unos 4 GB de RAM libres)
+- Llaves de Anthropic y de Voyage (la de Voyage se crea en MongoDB Atlas)
 
 ## Arranque local
 
 ```bash
 make install    # dependencias + hook de pre-commit
-make env        # crea .env; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
-                # (la de Voyage se crea en MongoDB Atlas)
-make up         # Postgres, Chainlit (http://localhost:8000), API (http://localhost:8001/docs) y Langfuse
+make env        # crea .env con secretos aleatorios; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
+make up         # Postgres, Chainlit, la API y Langfuse
 make migrate    # aplica migrations/
 make ingest     # PDFs → chunks, vectores (Voyage) y aristas en Postgres
-make usuario U=jluis ROL=admin   # su usuario para entrar a Chainlit (pide la contraseña)
-make usuarios-prueba            # ana, beto y carla con la contraseña «prueba-123»
+make usuario U=jluis ROL=admin   # su usuario (pide la contraseña)
+make usuarios-prueba            # ana, beto y carla, con la contraseña «prueba-123»
 ```
-
-Los usuarios con rol `usuario` tienen límites (`LIMITE_PREGUNTAS_HORA`, 20 por hora, y
-`LIMITE_USD_DIA`, 0.10 USD por día en Ciudad de México); `admin` no. Cada pregunta queda en
-la tabla `consumo` y una pregunta rechazada no llama a Claude.
-
-La API privada usa los mismos usuarios (HTTP Basic), límites y trazas:
-
-```bash
-curl -u jluis http://localhost:8001/query -H 'Content-Type: application/json' \
-     -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?"}'
-```
-
-La respuesta trae `respuesta`, `articulos` (los que leyó el agente), `llamadas`, `costo_usd`,
-`latencia_s` y `conversacion`: mándela en la siguiente pregunta para continuar el hilo.
 
 La ingesta espera los PDFs de diputados.gob.mx con estos nombres: `data/leyes/{CFF,LISR,LIVA}.pdf`
 y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`. Correrla otra vez sin cambios no gasta tokens; las
 opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo LISR`, `--reembeber`,
 `--sin-tope`).
 
-- Postgres de la app: `localhost:5433` (usuario `rag`, base `rag`); `make db` abre psql
-- Langfuse: <http://localhost:3000>, con `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`
-  del `.env`. El proyecto y sus llaves se crean solos en el primer arranque. Cada pregunta
-  (Chainlit, `make agente` o `make eval-comparar`) deja una traza con cada llamada a Claude
-  (tokens, caché y costo) y cada herramienta; las de un mismo chat comparten sesión. RFC,
-  CURP, correos, teléfonos, CLABE y tarjetas se enmascaran antes de enviarse. Sin
-  `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` no se envía nada.
-
 `make` sin argumentos lista todos los comandos.
+
+## Uso
+
+| Dónde | Para qué |
+|---|---|
+| <http://localhost:8000> | Chainlit: el chat, con cada paso del agente visible y memoria por chat |
+| <http://localhost:8001/docs> | La API, con su documentación interactiva |
+| <http://localhost:3000> | Langfuse: una traza por pregunta, agrupadas por chat y por usuario |
+| `make agente P="¿Qué dice el artículo 69-B del CFF?"` | El agente en la terminal, paso a paso |
+| `make grafo` | El diagrama del grafo, generado del código |
+
+La API usa los mismos usuarios (HTTP Basic), límites y trazas que Chainlit:
+
+```bash
+curl -u jluis http://localhost:8001/query -H 'Content-Type: application/json' \
+     -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?"}'
+```
+
+Devuelve `respuesta`, `articulos` (los que leyó el agente), `llamadas`, `costo_usd`,
+`latencia_s` y `conversacion`; mándela en la siguiente pregunta para continuar el hilo.
+
+Límites del rol `usuario`: 20 preguntas por hora y 0.10 USD por día (`LIMITE_PREGUNTAS_HORA`,
+`LIMITE_USD_DIA`); `admin` no tiene. Una pregunta rechazada no llama a Claude.
+
+Langfuse entra con `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` del `.env`; el
+proyecto y sus llaves se crean solos en el primer arranque. Una cuenta creada a mano en la
+interfaz no ve ese proyecto: hay que entrar con ese usuario o invitar la cuenta.
+
+## Costos
+
+Con Haiku 5.5 (0.10 USD por millón de tokens de entrada, 0.50 de salida):
+
+| | Costo | Tiempo |
+|---|---|---|
+| Una pregunta al agente | ~0.002 USD | ~7 s |
+| `make eval-comparar` (30 preguntas, rag_rerank y agente) | ~0.09 USD | ~6 min |
+| Lo mismo con `--juez` | ~0.45 USD | ~35 min |
+| Ingesta completa (embeddings de Voyage) | centavos | minutos |
+
+Cada corrida de evals tiene un tope de gasto (`--tope`, 0.50 USD por omisión) que la detiene
+antes de pasarse.
+
+## Evaluación
+
+```bash
+make eval-comparar                          # golden set: rag_rerank y agente
+make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
+make eval-comparar ARGS="--juez"            # + faithfulness y relevancia (DeepEval, Haiku de juez)
+make eval-comparar ARGS="--modos rag_vector rag_rerank agente --juez --tope 0.70"
+make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega lo que Claude sabe sin buscar
+make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
+make eval-busqueda                          # solo la búsqueda, sin Claude: vector vs rerank
+```
+
+El golden set (`src/evals/golden.yaml`) tiene 30 preguntas en seis grupos de 5: brecha de
+vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance y premisa falsa.
+Cada respuesta esperada se comprueba con código, sin un LLM que califique, y un test revisa
+que la cita de evidencia de cada caso aparezca en el texto ingerido.
+
+Cada corrida escribe `resultados/comparacion-AAAAMMDD-HHMM.csv`, una fila por caso y modo,
+y al final imprime aciertos por modo y por grupo, qué casos corrige cada modo, la tabla del
+juez si se pidió y la tabla de criterios de éxito.
+
+`--juez` agrega dos métricas de DeepEval con Claude como juez a través de `llm/`.
+Faithfulness mide si cada afirmación se apoya en lo que leyó ese modo; answer relevancy,
+si la respuesta se queda en la pregunta. Acertar y no inventar son cosas distintas: una
+respuesta puede dar el dato correcto y agregar algo que la ley no dice. El juez se salta las
+preguntas fuera de alcance, y la telemetría de DeepEval está apagada.
 
 ## Calidad
 
@@ -66,49 +209,19 @@ Para correr los de integración contra un Postgres vacío propio:
 
 CI (GitHub Actions) corre ruff, Pyright y los unit tests en cada push y PR, y después los de
 integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile. Para bloquear merges,
-activa la protección de rama en `main` exigiendo el check `CI`.
-
-## Evaluación
-
-```bash
-make eval-comparar                          # golden set: rag_rerank y agente (Haiku ~0.10 USD)
-make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
-make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega lo que Claude sabe sin buscar
-make eval-comparar ARGS="--tope 0.20"       # tope de gasto de la corrida (por omisión, 0.50 USD)
-make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
-make eval-comparar ARGS="--juez"            # + faithfulness y relevancia con DeepEval (Haiku de juez)
-make eval-comparar ARGS="--modos rag_vector rag_rerank agente --juez --tope 0.70"  # los tres, juzgados
-```
-
-Para medir solo la búsqueda, sin Claude:
-
-```bash
-make eval-busqueda                          # vector top 5 vs top 30 del vector + reranker
-make eval-busqueda ARGS="--solo G01 G11"
-```
-
-`eval-busqueda` escribe `resultados/busqueda-AAAAMMDD-HHMM.csv` con hit, recall y MRR por
-variante y el lugar de cada artículo del núcleo entre los 30 candidatos: si no está ni ahí,
-el reranker no puede rescatarlo.
-
-El golden set (`src/evals/golden.yaml`) tiene 30 evals en seis subsecciones de 5: brecha
-de vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance y premisa
-falsa.
-
-Cada corrida escribe `resultados/comparacion-AAAAMMDD-HHMM.csv`: una fila por caso y modo,
-con el valor esperado y el obtenido, los artículos citados y, en modo RAG, hit, recall y
-MRR de la búsqueda. Al final imprime los aciertos por modo y por grupo.
+active la protección de rama en `main` exigiendo el check `CI`.
 
 ## Estructura
 
 ```
-migrations/     SQL numerado (yoyo), con rollback: 001_init = ordenamientos, chunks, referencias;
-                002_derogados_y_externas = artículos derogados y normas fuera del corpus
-data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml (tarifas y fórmulas)
-src/app/        config, migrate, ingest/, llm/, tools/, agente/ (grafo de LangGraph; api.py llega después)
-src/ui/         Chainlit: el agente en el navegador, con memoria por chat
-src/evals/      golden set verificable (fase 2), comparaciones y DeepEval (fase 3)
+migrations/     SQL numerado (yoyo), con rollback: 001 ordenamientos, chunks y referencias;
+                002 derogados y normas externas; 003 usuarios; 004 consumo
+data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml
+src/app/        config, migrate, ingest/ (PDF → chunks y referencias), busqueda,
+                llm/ (Claude, caché, precios), tools/ (las cuatro herramientas),
+                agente/ (grafo, prompt, fábrica), observabilidad (Langfuse),
+                usuarios, limites, api (FastAPI)
+src/ui/         Chainlit
+src/evals/      golden set, eval-comparar, eval-busqueda y el juez de DeepEval
 tests/          unit e integración
 ```
-
-DeepEval es dependencia de desarrollo: el juez es Claude a través de `llm/`, y su telemetría está apagada.
