@@ -15,13 +15,15 @@ class Settings(BaseSettings):
     # Base de datos de la aplicación (Postgres + pgvector)
     database_url: str = "postgresql://rag:rag@localhost:5433/rag"
 
-    # Capa LLM
-    # En las fases locales solo Claude; "openai" se agrega al cerrarlas.
-    llm_provider: Literal["anthropic"] = "anthropic"
+    # Capa LLM. Los modelos disponibles están en app/llm/modelos.py; el proveedor se deduce
+    # del modelo. Solo hace falta la llave del proveedor de los modelos que se usen.
     anthropic_api_key: SecretStr | None = None
-    # Haiku: en la comparación del 2026-12-06 igualó a Sonnet con RAG (26/30) a 1/17 del costo.
-    # Sonnet sigue disponible con ANTHROPIC_MODEL=claude-sonnet-5-5.
+    # Modelo por omisión (terminal, evals y el primer perfil de Chainlit). Haiku: en la
+    # comparación del 2026-12-06 igualó a Sonnet con RAG (26/30) a 1/17 del costo.
     anthropic_model: str = "claude-haiku-5-5"
+    openai_api_key: SecretStr | None = None
+    # Razonamiento de GPT-6 Luna: "low" basta para buscar y citar; más sube tokens y espera.
+    openai_reasoning_effort: Literal["none", "low", "medium", "high"] = "low"
 
     # Embeddings y reranking (Voyage; la llave se crea en MongoDB Atlas)
     voyage_api_key: SecretStr | None = None

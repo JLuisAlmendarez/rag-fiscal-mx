@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.165.0",
     "langfuse>=5.2.0",
     "langgraph>=1.2.24",
+    "openai>=3.66.0",
     "opentelemetry-sdk<1.46",
     "pgvector>=0.5.1",
     "psycopg[binary,pool]>=3.3.9",
