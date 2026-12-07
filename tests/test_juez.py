@@ -1,4 +1,4 @@
-"""DeepEval con el juez sobre `llm/`, sin red: las métricas reales con un LLM falso."""
+"""El juez de DeepEval sobre `llm/`, sin red: las métricas reales con un LLM falso."""
 
 import asyncio
 import json
@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 import pytest
 from pydantic import BaseModel
 
-from app.agente.grafo import Estado
 from app.agente.prompt import DISCLAIMER
 from app.llm import (
     Evento,
@@ -20,18 +19,17 @@ from app.llm import (
     Texto,
     Uso,
 )
-from app.observabilidad import Observador
 from evals.golden import cargar_golden
-from evals.juez import JuezClaude, extraer_json, herramienta_de, normalizar_argumentos
-from evals.juzgar import (
+from evals.juez import (
     EXCLUIDOS,
-    Fila,
-    Recursos,
+    JuezClaude,
+    Juicio,
     contexto_leido,
+    extraer_json,
+    herramienta_de,
     juzgar,
-    juzgar_caso,
-    resumen,
-    sin_aviso,
+    normalizar_argumentos,
+    para_juzgar,
 )
 
 COSTO_JUEZ = 0.0005
@@ -149,86 +147,38 @@ def test_la_herramienta_lleva_el_esquema_de_deepeval() -> None:
     }
 
 
-CASO = next(c for c in cargar_golden() if c.id == "G04")
+PREGUNTA = next(c for c in cargar_golden() if c.id == "G04").pregunta
+RESPUESTA = f"Hasta 30 días de salario mínimo (LISR 93).\n\n{DISCLAIMER}"
+CONTEXTO = ["[LISR 93] (ley) … 30 días de salario mínimo …"]
 
 
-def agente_falso(contexto: bool = True):
-    async def agente(pregunta: str) -> Estado:
-        mensajes = [Mensaje.usuario(pregunta)]
-        if contexto:
-            llamada = LlamadaHerramienta("t1", "buscar", {"consulta": "aguinaldo"})
-            mensajes += [
-                Mensaje("asistente", (llamada,)),
-                Mensaje.resultados(
-                    [
-                        ResultadoHerramienta("t1", "[LISR 93] (ley) … 30 días de salario mínimo …"),
-                        ResultadoHerramienta("t2", "Voyage no respondió", es_error=True),
-                    ]
-                ),
-            ]
-        final = f"Hasta 30 días de salario mínimo (LISR 93).\n\n{DISCLAIMER}"
-        mensajes.append(Mensaje("asistente", (Texto(final),)))
-        return {
-            "mensajes": mensajes,
-            "llamadas": 1 if contexto else 0,
-            "costo_usd": 0.002,
-            "uso": Uso(),
-            "cierre": None,
-        }
-
-    return agente
+def _juzgar(juez: JuezClaude, contexto: list[str] = CONTEXTO) -> Juicio:
+    return asyncio.run(juzgar(juez, PREGUNTA, RESPUESTA, contexto))
 
 
-def test_juzgar_un_caso_con_las_metricas_reales() -> None:
+def test_juzgar_con_las_metricas_reales() -> None:
     juez, llm = _juez("yes")
-    fila = asyncio.run(juzgar_caso(CASO, Recursos(agente_falso(), juez, Observador()), "s"))
-    assert fila.error == ""
-    assert fila.faithfulness == pytest.approx(1.0)
-    assert fila.relevancia == pytest.approx(1.0)
-    assert fila.faithfulness_razon
-    assert fila.fragmentos == 1  # el resultado con error no cuenta como contexto
-    assert DISCLAIMER not in fila.respuesta  # el aviso no se juzga
-    assert fila.costo_agente_usd == 0.002
-    assert fila.costo_juez_usd == pytest.approx(len(llm.prompts) * COSTO_JUEZ)
-    # El contexto que se le pasó al juez es lo que leyó el agente.
-    assert any("30 días de salario mínimo" in p and "[LISR 93]" in p for p in llm.prompts)
+    juicio = _juzgar(juez)
+    assert juicio.error == ""
+    assert juicio.faithfulness == pytest.approx(1.0)
+    assert juicio.relevancia == pytest.approx(1.0)
+    assert juicio.faithfulness_razon
+    assert juicio.costo_usd == pytest.approx(len(llm.prompts) * COSTO_JUEZ)
+    # El contexto llega al juez, y el aviso legal no.
+    assert any("[LISR 93]" in p for p in llm.prompts)
+    assert not any(DISCLAIMER in p for p in llm.prompts)
 
 
 def test_un_veredicto_negativo_baja_el_score() -> None:
     juez, _ = _juez("no")
-    fila = asyncio.run(juzgar_caso(CASO, Recursos(agente_falso(), juez, Observador()), "s"))
-    assert fila.faithfulness == pytest.approx(0.0)
-    assert "Faithfulness bajo" in resumen([fila])
-    assert "G04 0.00" in resumen([fila])
+    assert _juzgar(juez).faithfulness == pytest.approx(0.0)
 
 
-def test_sin_herramientas_no_hay_faithfulness() -> None:
+def test_sin_contexto_no_hay_faithfulness() -> None:
     juez, _ = _juez()
-    agente = agente_falso(contexto=False)
-    fila = asyncio.run(juzgar_caso(CASO, Recursos(agente, juez, Observador()), "s"))
-    assert fila.faithfulness is None
-    assert fila.relevancia == pytest.approx(1.0)
-
-
-def test_un_caso_que_falla_no_detiene_la_corrida() -> None:
-    async def roto(pregunta: str) -> Estado:
-        raise RuntimeError("se cayó")
-
-    juez, _ = _juez()
-    casos = [CASO, CASO]
-    filas, detenida = asyncio.run(juzgar(casos, Recursos(roto, juez, Observador()), tope_usd=1.0))
-    assert not detenida
-    assert [f.error for f in filas] == ["RuntimeError: se cayó"] * 2
-
-
-def test_el_tope_detiene_la_corrida() -> None:
-    juez, _ = _juez()
-    casos = [CASO] * 5
-    filas, detenida = asyncio.run(
-        juzgar(casos, Recursos(agente_falso(), juez, Observador()), tope_usd=0.001)
-    )
-    assert detenida
-    assert len(filas) == 1  # el primero ya pasó el tope: no empieza el segundo
+    juicio = _juzgar(juez, contexto=[])
+    assert juicio.faithfulness is None
+    assert juicio.relevancia == pytest.approx(1.0)
 
 
 def test_excluye_fuera_de_alcance() -> None:
@@ -236,21 +186,24 @@ def test_excluye_fuera_de_alcance() -> None:
     assert any(c.grupo == "fuera_de_alcance" for c in cargar_golden())
 
 
-def test_helpers() -> None:
-    assert sin_aviso(f"Respuesta.\n\n{DISCLAIMER}") == "Respuesta."
+def test_para_juzgar_quita_el_bloque_json_y_el_aviso() -> None:
+    respuesta = f'Respuesta.\n\n{DISCLAIMER}\n\n```json\n{{"valores": []}}\n```'
+    assert para_juzgar(respuesta) == "Respuesta."
+
+
+def test_contexto_leido_sin_errores() -> None:
     mensajes = [
         Mensaje.resultados([ResultadoHerramienta("1", "a"), ResultadoHerramienta("2", "b", True)])
     ]
     assert contexto_leido(mensajes) == ["a"]
-    assert "Gasto: agente 0.0000 + juez 0.0000" in resumen([Fila("G01", "ambigua")])
 
 
 def test_el_error_muestra_lo_que_contesto_el_juez() -> None:
     # El juez contesta en texto con JSON roto: DeepEval falla y el error dice por qué.
     juez = JuezClaude(LLMJuezFalso({}, en_texto='{"claims": ["dice "exento""]}'))
-    fila = asyncio.run(juzgar_caso(CASO, Recursos(agente_falso(), juez, Observador()), "s"))
-    assert "respuesta del juez" in fila.error
-    assert "exento" in fila.error
+    juicio = _juzgar(juez)
+    assert "respuesta del juez" in juicio.error
+    assert "exento" in juicio.error
 
 
 @pytest.mark.parametrize(
@@ -276,9 +229,9 @@ def test_verdicts_como_texto_pasan_las_metricas_reales() -> None:
     datos = _datos("yes")
     datos["verdicts"] = json.dumps(datos["verdicts"])  # como lo manda Claude a veces
     juez = JuezClaude(LLMJuezFalso(datos))
-    fila = asyncio.run(juzgar_caso(CASO, Recursos(agente_falso(), juez, Observador()), "s"))
-    assert fila.error == ""
-    assert fila.faithfulness == pytest.approx(1.0)
+    juicio = _juzgar(juez)
+    assert juicio.error == ""
+    assert juicio.faithfulness == pytest.approx(1.0)
     assert juez.fallos == []
 
 

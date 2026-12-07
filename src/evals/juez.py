@@ -1,5 +1,8 @@
 """El juez de DeepEval: Claude (Haiku por omisión) a través de nuestra capa `llm/`.
 
+Lo usa `make eval-comparar ARGS="--juez"`: además de si acierta, mide si cada modo inventa
+(faithfulness) y si se queda en la pregunta (answer relevancy).
+
 DeepEval trae sus propios clientes de OpenAI y otros proveedores; este adaptador hace que
 use el mismo `ClienteLLM` del agente. Así el juez se paga con la misma llave, el costo se
 calcula con `llm/precios.py` y se suma al tope de la corrida.
@@ -15,13 +18,19 @@ en `fallos` para diagnosticar.
 import asyncio
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, cast
 
+from deepeval.metrics import AnswerRelevancyMetric, FaithfulnessMetric
+from deepeval.metrics.base_metric import BaseMetric
 from deepeval.models import DeepEvalBaseLLM
+from deepeval.test_case import LLMTestCase
+from deepeval.test_case.llm_test_case import RetrievedContextData
 from pydantic import BaseModel, ValidationError
 
-from app.llm import ClienteLLM, Herramienta, Mensaje
+from app.agente.prompt import DISCLAIMER
+from app.llm import ClienteLLM, Herramienta, Mensaje, ResultadoHerramienta
 
 SISTEMA_JUEZ = """\
 Eres un evaluador estricto de respuestas sobre leyes fiscales mexicanas. Sigue al pie de la \
@@ -134,3 +143,89 @@ class JuezClaude(DeepEvalBaseLLM):
     def generate(self, prompt: str, schema: type[BaseModel] | None = None) -> Any:
         """Versión síncrona. Las métricas se corren con `a_measure`, así que casi no se usa."""
         return asyncio.run(self.a_generate(prompt, schema))
+
+
+# --- Juzgar una respuesta ------------------------------------------------------------
+
+UMBRAL_FAITHFULNESS = 0.8  # provisionales: se fijan en la medición final
+UMBRAL_RELEVANCIA = 0.7
+LIMITE_VERDADES = 40  # afirmaciones que el juez extrae del contexto: acota su costo
+# Ahí lo correcto es "no lo encontré" y ninguna de las dos métricas lo mide bien
+# (eso ya lo califica eval-comparar con `valores` vacío).
+EXCLUIDOS = frozenset({"fuera_de_alcance"})
+
+_BLOQUE_EVAL = re.compile(r"```json.*?```", re.S)
+
+
+@dataclass
+class Juicio:
+    faithfulness: float | None = None
+    faithfulness_razon: str = ""
+    relevancia: float | None = None
+    relevancia_razon: str = ""
+    costo_usd: float = 0.0
+    error: str = ""
+
+
+def para_juzgar(respuesta: str) -> str:
+    """Lo que lee el usuario: sin el bloque JSON de la eval ni el aviso legal (que es
+    obligatorio y no contesta nada: bajaría la relevancia de todas por igual)."""
+    return _BLOQUE_EVAL.sub("", respuesta).replace(DISCLAIMER, "").strip()
+
+
+def contexto_leido(mensajes: Sequence[Mensaje]) -> list[str]:
+    """Lo que le devolvieron las herramientas al agente (sin errores): contra eso se mide."""
+    return [
+        b.contenido
+        for m in mensajes
+        for b in m.bloques
+        if isinstance(b, ResultadoHerramienta) and not b.es_error
+    ]
+
+
+def metricas(juez: JuezClaude) -> tuple[BaseMetric, BaseMetric]:
+    faithfulness = FaithfulnessMetric(
+        threshold=UMBRAL_FAITHFULNESS,
+        model=juez,
+        include_reason=True,
+        truths_extraction_limit=LIMITE_VERDADES,
+    )
+    relevancia = AnswerRelevancyMetric(threshold=UMBRAL_RELEVANCIA, model=juez, include_reason=True)
+    return faithfulness, relevancia
+
+
+async def _medir(metrica: BaseMetric, caso: LLMTestCase) -> tuple[float | None, str]:
+    await metrica.a_measure(caso, _show_indicator=False)  # pyright: ignore[reportUnknownMemberType]
+    return metrica.score, metrica.reason or ""
+
+
+async def juzgar(
+    juez: JuezClaude, pregunta: str, respuesta: str, contexto: Sequence[str]
+) -> Juicio:
+    """Faithfulness (si hay contexto) y answer relevancy de una respuesta.
+
+    - Faithfulness: qué fracción de las afirmaciones se apoya en `contexto` (lo que leyó
+      quien contestó). Mide si inventa. Sin contexto queda en None.
+    - Answer relevancy: qué fracción de la respuesta contesta la pregunta.
+
+    Un fallo no se propaga: queda en `error`, con lo que contestó el juez si no se pudo leer.
+    """
+    juicio = Juicio()
+    costo_antes, fallos_antes = juez.costo_usd, len(juez.fallos)
+    texto = para_juzgar(respuesta)
+    prueba = LLMTestCase(
+        input=pregunta,
+        actual_output=texto,
+        retrieval_context=cast("list[str | RetrievedContextData]", list(contexto)),
+    )
+    faithfulness, relevancia = metricas(juez)
+    try:
+        if contexto:
+            juicio.faithfulness, juicio.faithfulness_razon = await _medir(faithfulness, prueba)
+        juicio.relevancia, juicio.relevancia_razon = await _medir(relevancia, prueba)
+    except Exception as e:  # un caso que falla no detiene la corrida
+        juicio.error = f"{type(e).__name__}: {e}"
+        if fallos := juez.fallos[fallos_antes:]:
+            juicio.error += " | respuesta del juez: " + " || ".join(f[:300] for f in fallos)
+    juicio.costo_usd = round(juez.costo_usd - costo_antes, 6)
+    return juicio

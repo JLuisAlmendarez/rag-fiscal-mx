@@ -76,8 +76,8 @@ make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
 make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega lo que Claude sabe sin buscar
 make eval-comparar ARGS="--tope 0.20"       # tope de gasto de la corrida (por omisión, 0.50 USD)
 make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
-make eval-deepeval                          # DeepEval: faithfulness y answer relevancy (Haiku de juez)
-make eval-deepeval ARGS="--solo G13 G27"    # solo esos casos
+make eval-comparar ARGS="--juez"            # + faithfulness y relevancia con DeepEval (Haiku de juez)
+make eval-comparar ARGS="--modos rag_vector rag_rerank agente --juez --tope 0.70"  # los tres, juzgados
 ```
 
 Para medir solo la búsqueda, sin Claude:

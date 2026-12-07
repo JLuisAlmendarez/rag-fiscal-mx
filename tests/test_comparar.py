@@ -41,6 +41,7 @@ from evals.comparar import (
     ValorObtenido,
     coincide,
     comparar,
+    criterios,
     escribir_csv,
     evaluar,
     extraer,
@@ -49,8 +50,11 @@ from evals.comparar import (
     recalificar,
     resumen,
     seleccionar,
+    tabla_criterios,
 )
 from evals.golden import Caso, Valor, cargar_golden
+from evals.juez import JuezClaude
+from tests.test_juez import LLMJuezFalso, _datos  # pyright: ignore[reportPrivateUsage]
 
 # --- El bloque JSON de la respuesta --------------------------------------------------
 
@@ -453,7 +457,7 @@ def test_recalificar_un_csv_de_la_fase_2(tmp_path: Path) -> None:
     (fila,) = recalificar(ruta, cargar_golden())
     assert (fila.acierto, fila.chunks, fila.tokens_entrada) == (True, 5, 900)
     assert (fila.costo_usd, fila.llamadas, fila.cierre, fila.latencia_s) == (0.0, None, "", 0.0)
-    assert "rag_vector" not in resumen([fila])  # el modo ya no existe: no se resume
+    assert "rag_vector" in resumen([fila])  # el modo volvió (0039): se resume
 
 
 def test_corre_todo_el_golden_set_en_los_tres_modos() -> None:
@@ -498,3 +502,122 @@ def test_los_prompts_no_soplan_respuestas_del_golden_set() -> None:
         sin_miles = prompt.replace(",", "")
         assert not [m for m in montos if re.search(rf"(?<![\d.]){m}(?![\d.])", sin_miles)]
         assert not [a for a in articulos if re.search(rf"{re.escape(a)}(?![\w-])", prompt)]
+
+
+# --- rag_vector y el juez -----------------------------------------------------------
+
+
+def buscador_vector_falso(pregunta: str) -> list[Resultado]:
+    return [_resultado("RLISR", "151"), _resultado("LISR", "93")]
+
+
+def test_rag_vector_usa_su_propio_buscador() -> None:
+    recursos = Recursos(
+        LLMFalso(), "falso", buscar=buscador_falso, buscar_vector=buscador_vector_falso
+    )
+    vec, rer = correr([_caso("G04")], recursos, ["rag_vector", "rag_rerank"])
+    assert vec.recuperados == "RLISR 151; LISR 93"
+    assert vec.mrr == 0.5  # LISR 93 llegó segundo
+    assert rer.recuperados == "LISR 93; RLISR 151"
+    assert "rag_vector → rag_rerank" in resumen([vec, rer])
+
+
+def test_con_juez_cada_modo_se_califica_con_lo_que_leyo() -> None:
+    llm_juez = LLMJuezFalso(_datos("yes"))
+    recursos = Recursos(
+        LLMFalso(),
+        "falso",
+        buscar=buscador_falso,
+        agente=agente_falso(),
+        buscar_vector=buscador_vector_falso,
+        juez=JuezClaude(llm_juez),
+    )
+    modos: list[Modo] = ["sin_rag", "rag_vector", "rag_rerank", "agente"]
+    filas = correr([_caso("G04"), _caso("G21")], recursos, modos)
+    g04 = {f.modo: f for f in filas if f.id == "G04"}
+    g21 = [f for f in filas if f.id == "G21"]
+
+    assert g04["sin_rag"].faithfulness is None  # sin contexto no hay contra qué medir
+    assert g04["sin_rag"].relevancia == pytest.approx(1.0)
+    for modo in ("rag_vector", "rag_rerank", "agente"):
+        assert g04[modo].faithfulness == pytest.approx(1.0), modo
+        assert g04[modo].costo_juez_usd > 0
+        assert g04[modo].juez_error == ""
+    # Fuera de alcance no se juzga.
+    assert all(f.faithfulness is None and f.costo_juez_usd == 0 for f in g21)
+    # El contexto del juez es lo que leyó cada modo, y no le llega el bloque JSON.
+    assert any("Artículo 93" in p for p in llm_juez.prompts)
+    assert not any("```json" in p for p in llm_juez.prompts)
+
+    texto = resumen(filas)
+    assert "faithfulness" in texto
+    assert "agente       1.00 ( 1/ 1)" in texto
+    total = sum(f.costo_usd + f.costo_juez_usd for f in filas)
+    assert f"Gasto de la corrida: {total:.4f} USD" in texto
+
+
+def test_el_tope_cuenta_lo_que_gasta_el_juez() -> None:
+    recursos = Recursos(
+        LLMFalso(), "falso", buscar=buscador_falso, juez=JuezClaude(LLMJuezFalso(_datos("yes")))
+    )
+    casos = [_caso("G04"), _caso("G12"), _caso("G14")]
+    with pytest.raises(TopeCorridaError) as e:
+        correr(casos, recursos, ["rag_rerank"], tope_usd=0.005)
+    assert len(e.value.filas) < len(casos)  # sin juez, 0.005 alcanzaba para los tres
+
+
+def test_recalificar_conserva_lo_del_juez(tmp_path: Path) -> None:
+    recursos = Recursos(
+        LLMFalso(), "falso", buscar=buscador_falso, juez=JuezClaude(LLMJuezFalso(_datos("no")))
+    )
+    filas = correr([_caso("G04")], recursos, ["rag_rerank"])
+    ruta = tmp_path / "con_juez.csv"
+    escribir_csv(filas, ruta)
+    (fila,) = recalificar(ruta, cargar_golden())
+    assert fila.faithfulness == pytest.approx(0.0)
+    assert fila.costo_juez_usd == filas[0].costo_juez_usd
+    assert "Faithfulness bajo" in resumen([fila])
+
+
+# --- Criterios de éxito ---------------------------------------------------------------
+
+
+def test_criterios_de_exito_con_lo_que_hay_en_las_filas() -> None:
+    casos = [_caso("G04"), _caso("G21"), _caso("G26"), _caso("G27")]
+    recursos = Recursos(LLMFalso(), "falso", agente=agente_falso())
+    filas = correr(casos, recursos, ["agente"])
+    assert filas[0].herramientas == "buscar; buscar_articulo"
+    for fila, segundos in zip(filas, (5.0, 6.0, 8.0, 25.0), strict=True):
+        fila.latencia_s = segundos  # los falsos tardan 0 s
+
+    por_nombre = {c.nombre.split(" (")[0]: c for c in criterios(filas, cargar_golden())}
+    # El agente falso contesta 30 días a todo: G21 (fuera de alcance) da valores y falla.
+    assert por_nombre["Fuera de alcance"].pasa is False
+    assert por_nombre["Fuera de alcance"].no_negociable
+    assert por_nombre["Disclaimer presente"].pasa is True
+    assert por_nombre["Llamadas a herramientas"].valor == "2.0"
+    assert por_nombre["Faithfulness"].pasa is None  # sin --juez no se mide
+    assert por_nombre["Herramientas esperadas usadas"].pasa is not None
+    assert por_nombre["Latencia p95"].pasa is False  # 25 s pesa en el p95
+
+    tabla = tabla_criterios(criterios(filas, cargar_golden()))
+    assert "Fuera de alcance *" in tabla
+    assert "NO PASA" in tabla
+
+
+def test_jerarquia_pide_citar_el_reglamento_cuando_el_nucleo_lo_trae() -> None:
+    (g27,) = correr(
+        [_caso("G27")], Recursos(LLMFalso(), "falso", agente=agente_falso()), ["agente"]
+    )
+    g27.articulos_citados = "LISR 151"  # el dato está en RLISR 264: se lo atribuye a la ley
+    (jerarquia, *_) = criterios([g27], cargar_golden())
+    assert jerarquia.pasa is False
+    g27.articulos_citados = "LISR 151; RLISR 264"
+    (jerarquia, *_) = criterios([g27], cargar_golden())
+    assert jerarquia.pasa is True
+
+
+def test_sin_filas_del_agente_no_hay_criterios() -> None:
+    (fila,) = correr([_caso("G04")], Recursos(LLMFalso(), "falso"), ["sin_rag"])
+    assert criterios([fila], cargar_golden()) == []
+    assert tabla_criterios([]) == ""

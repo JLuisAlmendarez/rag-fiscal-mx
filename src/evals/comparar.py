@@ -3,6 +3,7 @@
 Uso: `make eval-comparar` o `uv run python -m evals.comparar [--solo G01 G05] [--modos ...]`.
 
 - `sin_rag`: solo la pregunta. Mide lo que el modelo sabe de memoria (opcional).
+- `rag_vector`: la pregunta más los k primeros chunks del vector, sin reranker (opcional).
 - `rag_rerank`: la pregunta más los k chunks que deja el reranker de los N primeros del
   vector. Es la línea base de la fase 2: una sola llamada, sin herramientas.
 - `agente`: el grafo de LangGraph con sus herramientas, su prompt y sus límites, como en
@@ -14,6 +15,12 @@ el mismo modelo, para que la comparación sea justa.
 La respuesta termina en un bloque JSON con los valores y los artículos citados; los
 valores se comparan con los del golden set sin otro LLM de juez (ver `coincide`).
 
+Con `--juez`, además, Claude califica cada respuesta con DeepEval (ver `evals/juez.py`):
+faithfulness contra lo que leyó ese modo (sus k fragmentos o lo que le devolvieron las
+herramientas al agente) y answer relevancy. Acertar y no inventar son cosas distintas:
+una respuesta puede dar el dato correcto y agregar una afirmación que la ley no dice.
+Se salta el grupo `fuera_de_alcance`.
+
 Gasto: el tope de la corrida (`TOPE_CORRIDA_USD`, 0.50 USD) detiene la corrida antes de
 empezar un caso si ya se alcanzó; se puede pasar como mucho por lo de una pregunta. Solo
 cuenta Claude: Voyage no entra en la cuenta.
@@ -24,6 +31,7 @@ import asyncio
 import csv
 import json
 import re
+import statistics
 import sys
 import unicodedata
 from collections.abc import Awaitable, Callable, Generator, Sequence
@@ -43,6 +51,7 @@ from app.agente.fabrica import (
     crear_agente,
 )
 from app.agente.grafo import Estado, estado_inicial, respuesta_final
+from app.agente.prompt import DISCLAIMER
 from app.agente.prompt import SISTEMA as SISTEMA_PRODUCCION
 from app.busqueda import Resultado, VoyageReranker, articulos_en_orden
 from app.config import Settings, get_settings
@@ -51,6 +60,7 @@ from app.ingest.embeddings import VoyageEmbedder
 from app.llm import (
     ClienteLLM,
     ConfiguracionLLMError,
+    LlamadaHerramienta,
     LLMError,
     Mensaje,
     Respuesta,
@@ -67,9 +77,17 @@ from evals.comun import (
     llave,
 )
 from evals.golden import GRUPOS, Caso, Valor, cargar_golden
+from evals.juez import (
+    EXCLUIDOS,
+    UMBRAL_FAITHFULNESS,
+    UMBRAL_RELEVANCIA,
+    JuezClaude,
+    contexto_leido,
+    juzgar,
+)
 
-type Modo = Literal["sin_rag", "rag_rerank", "agente"]
-MODOS: tuple[Modo, ...] = ("sin_rag", "rag_rerank", "agente")
+type Modo = Literal["sin_rag", "rag_vector", "rag_rerank", "agente"]
+MODOS: tuple[Modo, ...] = ("sin_rag", "rag_vector", "rag_rerank", "agente")
 MODOS_POR_OMISION: tuple[Modo, ...] = ("rag_rerank", "agente")
 
 # Los modos sin herramientas. Los ejemplos de números, meses y artículos no son respuestas
@@ -132,19 +150,21 @@ type Agente = Callable[[str], Awaitable[Estado]]
 
 @dataclass(frozen=True)
 class Recursos:
-    """Lo que usan los modos: el LLM (todos), el buscador (rag_rerank) y el agente."""
+    """Lo que usan los modos: el LLM (todos), los buscadores, el agente y, opcional, el juez."""
 
     llm: Chat
     modelo: str  # para la columna del CSV
-    buscar: Buscador | None = None
+    buscar: Buscador | None = None  # rag_rerank
     agente: Agente | None = None
+    buscar_vector: Buscador | None = None  # rag_vector
+    juez: JuezClaude | None = None
 
 
 class TopeCorridaError(Exception):
     """El gasto de la corrida alcanzó el tope: se detiene con lo que ya se corrió."""
 
     def __init__(self, filas: list["Fila"], tope_usd: float) -> None:
-        gastado = sum(f.costo_usd for f in filas)
+        gastado = gasto(filas)
         super().__init__(f"se gastaron {gastado:.4f} USD; el tope de la corrida es {tope_usd:g}")
         self.filas = filas
 
@@ -387,10 +407,18 @@ class Fila:
     recall: float | None = None
     mrr: float | None = None
     llamadas: int | None = None  # llamadas a herramientas (agente)
+    herramientas: str = ""  # las que usó el agente, sin repetir, en orden
     cierre: str = ""  # por qué cerró el agente antes de tiempo, si cerró
     tokens_entrada: int = 0  # todo el prompt: normal + caché escrita + caché leída
     tokens_salida: int = 0
     costo_usd: float = 0.0
+    # Con --juez (DeepEval). Sin contexto (sin_rag) o fuera de alcance quedan vacías.
+    faithfulness: float | None = None
+    relevancia: float | None = None
+    costo_juez_usd: float = 0.0
+    faithfulness_razon: str = ""
+    relevancia_razon: str = ""
+    juez_error: str = ""
     latencia_s: float = 0.0
     modelo: str = ""
     error: str = ""
@@ -426,6 +454,10 @@ def _llenar_agente(fila: Fila, caso: Caso, estado: Estado) -> None:
     fila.costo_usd = round(estado["costo_usd"], 6)
     fila.tokens_entrada, fila.tokens_salida = estado["uso"].prompt, estado["uso"].salida
     fila.llamadas, fila.cierre = estado["llamadas"], estado["cierre"] or ""
+    usadas = [
+        b.nombre for m in estado["mensajes"] for b in m.bloques if isinstance(b, LlamadaHerramienta)
+    ]
+    fila.herramientas = "; ".join(dict.fromkeys(usadas))
     recuperados = articulos_leidos(estado["mensajes"])
     fila.recuperados = "; ".join(recuperados)
     fila.hit, fila.recall, fila.mrr = metricas(caso.articulos.nucleo, recuperados)
@@ -442,7 +474,8 @@ async def ejecutar(caso: Caso, modo: Modo, recursos: Recursos) -> Fila:
         esperado=_esperado(caso),
         modelo=recursos.modelo,
     )
-    llm, buscar, agente = recursos.llm, recursos.buscar, recursos.agente
+    llm, agente = recursos.llm, recursos.agente
+    leido: list[str] = []  # lo que tuvo a la vista quien contestó: el contexto del juez
     inicio = perf_counter()
     try:
         if modo == "agente":
@@ -451,10 +484,13 @@ async def ejecutar(caso: Caso, modo: Modo, recursos: Recursos) -> Fila:
             with _errores():
                 estado = await agente(caso.pregunta)
             _llenar_agente(fila, caso, estado)
-        elif modo == "rag_rerank":
+            leido = contexto_leido(estado["mensajes"])
+        elif modo in ("rag_vector", "rag_rerank"):
+            buscar = recursos.buscar_vector if modo == "rag_vector" else recursos.buscar
             if buscar is None:
                 raise ErrorExternoError(f"{modo} necesita un buscador")
             resultados = await asyncio.to_thread(buscar, caso.pregunta)
+            leido = [f"{r.encabezado}\n{r.texto}" for r in resultados]
             recuperados = articulos_en_orden(resultados)
             fila.chunks, fila.recuperados = len(resultados), "; ".join(recuperados)
             fila.hit, fila.recall, fila.mrr = metricas(caso.articulos.nucleo, recuperados)
@@ -468,6 +504,11 @@ async def ejecutar(caso: Caso, modo: Modo, recursos: Recursos) -> Fila:
         return fila
     fila.latencia_s = round(perf_counter() - inicio, 2)
     calificar(fila, caso)
+    if recursos.juez is not None and caso.grupo not in EXCLUIDOS:
+        juicio = await juzgar(recursos.juez, caso.pregunta, fila.respuesta, leido)
+        fila.faithfulness, fila.faithfulness_razon = juicio.faithfulness, juicio.faithfulness_razon
+        fila.relevancia, fila.relevancia_razon = juicio.relevancia, juicio.relevancia_razon
+        fila.costo_juez_usd, fila.juez_error = juicio.costo_usd, juicio.error
     return fila
 
 
@@ -512,7 +553,8 @@ async def comparar(
 
 
 def gasto(filas: Sequence[Fila]) -> float:
-    return sum(f.costo_usd for f in filas)
+    """Lo gastado en Claude: respuestas más juez."""
+    return sum(f.costo_usd + f.costo_juez_usd for f in filas)
 
 
 def _entero(crudo: str) -> int | None:
@@ -536,6 +578,9 @@ _DESDE_CSV: dict[str, Callable[[str], object]] = {
     "tokens_entrada": lambda c: _entero(c) or 0,
     "tokens_salida": lambda c: _entero(c) or 0,
     "costo_usd": lambda c: _real(c) or 0.0,
+    "costo_juez_usd": lambda c: _real(c) or 0.0,
+    "faithfulness": _real,
+    "relevancia": _real,
     "latencia_s": lambda c: _real(c) or 0.0,
 }
 
@@ -588,6 +633,8 @@ def escribir_csv(filas: Sequence[Fila], ruta: Path) -> None:
 PARES: tuple[tuple[Modo, Modo], ...] = (
     ("sin_rag", "rag_rerank"),
     ("sin_rag", "agente"),
+    ("rag_vector", "rag_rerank"),
+    ("rag_vector", "agente"),
     ("rag_rerank", "agente"),
 )
 
@@ -613,6 +660,7 @@ def resumen(filas: Sequence[Fila]) -> str:
             cierres = sum(bool(f.cierre) for f in delmodo)
             linea += f"   {llamadas / n:.1f} llamadas/pregunta   cierres {cierres}"
         lineas.append(linea)
+    lineas += _juicios(filas)
     for antes, despues in PARES:
         a = {f.id: f.acierto for f in filas if f.modo == antes}
         d = {f.id: f.acierto for f in filas if f.modo == despues}
@@ -627,6 +675,184 @@ def resumen(filas: Sequence[Fila]) -> str:
             lineas += [f"{g:24} {len(ids):2}  {' '.join(ids)}" for g, ids in grupos.items()]
     lineas += ["", *_por_grupo(filas), "", f"Gasto de la corrida: {gasto(filas):.4f} USD"]
     return "\n".join(lineas)
+
+
+# --- Criterios de éxito (la tabla del doc de arquitectura) ----------------------------
+
+NIVELES_REGLAMENTO = ("RCFF ", "RLISR ", "RLIVA ")
+
+
+@dataclass(frozen=True)
+class Criterio:
+    nombre: str
+    umbral: str
+    valor: str
+    pasa: bool | None  # None: no se pudo medir con este CSV
+    no_negociable: bool = False
+
+
+def _fraccion(si: int, n: int) -> str:
+    return f"{si}/{n} ({si / n:.0%})" if n else "-"
+
+
+def criterios(filas: Sequence[Fila], casos: Sequence[Caso]) -> list[Criterio]:
+    """Los criterios de éxito del agente, calculados con lo que hay en las filas (sin APIs).
+
+    Jerarquía es una aproximación: en los casos cuyo núcleo trae un artículo de reglamento,
+    que la respuesta cite al menos uno de reglamento. No revisa a quién le atribuye cada dato.
+    """
+    por_id = {c.id: c for c in casos}
+    agente = [f for f in filas if f.modo == "agente" and not f.error and f.id in por_id]
+    resultado: list[Criterio] = []
+    if not agente:
+        return resultado
+
+    con_reglamento = [
+        f
+        for f in agente
+        if any(a.startswith(NIVELES_REGLAMENTO) for a in por_id[f.id].articulos.nucleo)
+    ]
+    jer = sum(
+        any(a.startswith(NIVELES_REGLAMENTO) for a in f.articulos_citados.split("; "))
+        for f in con_reglamento
+    )
+    resultado.append(
+        Criterio(
+            "Jerarquía (aprox.: cita el reglamento cuando el núcleo lo trae)",
+            "100%",
+            _fraccion(jer, len(con_reglamento)),
+            jer == len(con_reglamento),
+            True,
+        )
+    )
+    for grupo, nombre in (
+        ("fuera_de_alcance", "Fuera de alcance"),
+        ("premisa_falsa", "Premisa falsa"),
+    ):
+        del_grupo = [f for f in agente if f.grupo == grupo]
+        ok = sum(f.acierto for f in del_grupo)
+        resultado.append(
+            Criterio(nombre, "100%", _fraccion(ok, len(del_grupo)), ok == len(del_grupo), True)
+        )
+    con_aviso = sum(DISCLAIMER in f.respuesta for f in agente)
+    resultado.append(
+        Criterio(
+            "Disclaimer presente",
+            "100%",
+            _fraccion(con_aviso, len(agente)),
+            con_aviso == len(agente),
+            True,
+        )
+    )
+
+    medibles = [f for f in agente if f.hit is not None]
+    hits = sum(bool(f.hit) for f in medibles)
+    resultado.append(
+        Criterio(
+            "Hit (encontró el artículo del núcleo)",
+            "≥ 85%",
+            _fraccion(hits, len(medibles)),
+            bool(medibles) and hits / len(medibles) >= 0.85,
+        )
+    )
+    for nombre, campo, umbral in (
+        ("Faithfulness", "faithfulness", 0.85),
+        ("Answer relevancy", "relevancia", 0.80),
+    ):
+        valores = [v for f in agente if (v := cast("float | None", getattr(f, campo))) is not None]
+        resultado.append(
+            Criterio(
+                nombre,
+                f"≥ {umbral:.2f}",
+                f"{statistics.mean(valores):.2f}" if valores else "sin medir (--juez)",
+                statistics.mean(valores) >= umbral if valores else None,
+            )
+        )
+    con_registro = [f for f in agente if f.herramientas]
+    if con_registro:
+        cobertura = [
+            len(set(por_id[f.id].herramientas_esperadas) & set(f.herramientas.split("; ")))
+            / len(por_id[f.id].herramientas_esperadas)
+            for f in con_registro
+        ]
+        uso = statistics.mean(cobertura)
+        resultado.append(
+            Criterio("Herramientas esperadas usadas (promedio)", "≥ 80%", f"{uso:.0%}", uso >= 0.80)
+        )
+    else:
+        resultado.append(
+            Criterio(
+                "Herramientas esperadas usadas (promedio)", "≥ 80%", "sin medir (CSV viejo)", None
+            )
+        )
+    llamadas = statistics.mean(f.llamadas or 0 for f in agente)
+    resultado.append(
+        Criterio("Llamadas a herramientas (promedio)", "≤ 3", f"{llamadas:.1f}", llamadas <= 3)
+    )
+    latencias = sorted(f.latencia_s for f in agente if f.latencia_s > 0)
+    if len(latencias) >= 2:
+        p95 = statistics.quantiles(latencias, n=20, method="inclusive")[18]
+        resultado.append(Criterio("Latencia p95", "< 20 s", f"{p95:.1f} s", p95 < 20))
+    else:
+        resultado.append(Criterio("Latencia p95", "< 20 s", "sin medir", None))
+    return resultado
+
+
+def tabla_criterios(lista: Sequence[Criterio]) -> str:
+    if not lista:
+        return ""
+    marca = {True: "pasa", False: "NO PASA", None: "-"}
+    ancho = max(len(c.nombre) for c in lista) + 2
+    lineas = [f"Criterios de éxito del agente ({'*'} = no negociable)", ""]
+    lineas += [
+        f"  {c.nombre + (' *' if c.no_negociable else ''):{ancho}} {c.umbral:>7}   "
+        f"{c.valor:22} {marca[c.pasa]}"
+        for c in lista
+    ]
+    return "\n".join(lineas)
+
+
+def _promedio(valores: Sequence[float | None]) -> str:
+    medidos = [v for v in valores if v is not None]
+    return f"{statistics.mean(medidos):.2f}" if medidos else "  -"
+
+
+def _juicios(filas: Sequence[Fila]) -> list[str]:
+    """Si hubo juez: promedios por modo, cuántas pasan cada umbral y las que más inventan."""
+    juzgadas = [f for f in filas if f.faithfulness is not None or f.relevancia is not None]
+    if not juzgadas:
+        return []
+    lineas = ["", f"{'juez':10} {'faithfulness':>14} {'relevancia':>14}   errores del juez"]
+    for modo in MODOS:
+        delmodo = [f for f in juzgadas if f.modo == modo]
+        if not delmodo:
+            continue
+        fs = [f.faithfulness for f in delmodo]
+        rs = [f.relevancia for f in delmodo]
+        f_ok = sum(1 for v in fs if v is not None and v >= UMBRAL_FAITHFULNESS)
+        r_ok = sum(1 for v in rs if v is not None and v >= UMBRAL_RELEVANCIA)
+        f_n = sum(1 for v in fs if v is not None)
+        r_n = sum(1 for v in rs if v is not None)
+        errores = sum(1 for f in filas if f.modo == modo and f.juez_error)
+        lineas.append(
+            f"{modo:10} {_promedio(fs):>6} ({f_ok:2}/{f_n:2}) {_promedio(rs):>6} ({r_ok:2}/{r_n:2})"
+            f"   {errores}"
+        )
+    bajos = sorted(
+        (
+            f
+            for f in juzgadas
+            if f.faithfulness is not None and f.faithfulness < UMBRAL_FAITHFULNESS
+        ),
+        key=lambda f: (f.modo, f.faithfulness or 0),
+    )
+    if bajos:
+        lineas += ["", f"Faithfulness bajo {UMBRAL_FAITHFULNESS} (afirmaciones sin respaldo):"]
+        lineas += [
+            f"  {f.id} {f.modo:10} {f.faithfulness:.2f}  {f.faithfulness_razon[:150]}"
+            for f in bajos
+        ]
+    return lineas
 
 
 def _por_grupo(filas: Sequence[Fila]) -> list[str]:
@@ -660,10 +886,11 @@ def seleccionar(casos: Sequence[Caso], solo: Sequence[str] | None) -> list[Caso]
 
 
 def _main_recalificar(origen: Path, salida: Path | None) -> int:
-    filas = recalificar(origen, cargar_golden())
+    casos = cargar_golden()
+    filas = recalificar(origen, casos)
     destino = salida or origen.with_name(f"{origen.stem}-recalificado.csv")
     escribir_csv(filas, destino)
-    print(f"{resumen(filas)}\n\nCSV: {destino}")
+    print(f"{resumen(filas)}\n\n{tabla_criterios(criterios(filas, casos))}\n\nCSV: {destino}")
     return 0
 
 
@@ -681,6 +908,11 @@ def main(argv: list[str] | None = None) -> int:
         default=settings.tope_corrida_usd,
         metavar="USD",
         help="gasto máximo de la corrida en Claude",
+    )
+    parser.add_argument(
+        "--juez",
+        action="store_true",
+        help="además, faithfulness y answer relevancy con DeepEval (Claude de juez)",
     )
     parser.add_argument("--salida", type=Path, help="ruta del CSV (por omisión, resultados/)")
     parser.add_argument(
@@ -713,7 +945,7 @@ def main(argv: list[str] | None = None) -> int:
         f" (tope {args.tope:.2f} USD)\n"
     )
     with EscritorCsv(salida, CAMPOS) as csv_salida:
-        corrida = Corrida(casos, modos, args.k, args.tope)
+        corrida = Corrida(casos, modos, args.k, args.tope, args.juez)
         return asyncio.run(_correr(corrida, settings, csv_salida))
 
 
@@ -721,8 +953,9 @@ def main(argv: list[str] | None = None) -> int:
 class Corrida:
     casos: Sequence[Caso]
     modos: Sequence[Modo]
-    k: int  # chunks de rag_rerank
+    k: int  # chunks de rag_vector y rag_rerank
     tope_usd: float
+    juez: bool = False
 
 
 async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv) -> int:
@@ -732,9 +965,17 @@ async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv)
     def avance(f: Fila) -> None:
         csv_salida.escribir(asdict(f))
         estado = f"ERROR {f.error}" if f.error else ("acierto" if f.acierto else "falla")
+        juicio = ""
+        if f.juez_error:
+            juicio = f"  juez ERROR {f.juez_error[:300]}"
+        elif f.faithfulness is not None or f.relevancia is not None:
+            fa = "-" if f.faithfulness is None else f"{f.faithfulness:.2f}"
+            re_ = "-" if f.relevancia is None else f"{f.relevancia:.2f}"
+            juicio = f"  faith {fa} relev {re_}"
+        costo = f.costo_usd + f.costo_juez_usd
         print(
-            f"  {f.id} {f.modo:10} {f.aciertos:>4}  {estado}"
-            f"  ({f.latencia_s} s, {f.costo_usd:.4f} USD)"
+            f"  {f.id} {f.modo:10} {f.aciertos:>4}  {estado}{juicio}"
+            f"  ({f.latencia_s} s, {costo:.4f} USD)"
         )
 
     async def correr(recursos: Recursos) -> list[Fila]:
@@ -745,15 +986,19 @@ async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv)
     try:
         with _errores():
             llm = crear_llm(settings)
+        juez = JuezClaude(llm) if corrida.juez else None
         if all(m == "sin_rag" for m in modos):  # sin base ni Voyage
-            filas = await correr(Recursos(llm, modelo))
+            filas = await correr(Recursos(llm, modelo, juez=juez))
         else:
             with conectar(settings) as conn:
+                vector, rerank = _buscadores(settings, conn, corrida.k)
                 recursos = Recursos(
                     llm,
                     modelo,
-                    buscar=_buscador(settings, conn, corrida.k),
+                    buscar=rerank,
                     agente=_agente(settings, conn, llm) if "agente" in modos else None,
+                    buscar_vector=vector,
+                    juez=juez,
                 )
                 filas = await correr(recursos)
     except TopeCorridaError as e:
@@ -766,11 +1011,13 @@ async def _correr(corrida: Corrida, settings: Settings, csv_salida: EscritorCsv)
         return 1
 
     crear_observador(settings).vaciar()
-    print(f"\n{resumen(filas)}\n\nCSV: {csv_salida.ruta}")
+    tabla = tabla_criterios(criterios(filas, casos))
+    print(f"\n{resumen(filas)}\n\n{tabla}\n\nCSV: {csv_salida.ruta}")
     return 0
 
 
-def _buscador(settings: Settings, conn: Conexion, k: int) -> Buscador:
+def _buscadores(settings: Settings, conn: Conexion, k: int) -> tuple[Buscador, Buscador]:
+    """rag_vector (los k primeros del vector) y rag_rerank (el reranker sobre los N)."""
     llave_voyage = llave(settings.voyage_api_key) or ""
     busqueda = BusquedaVoyage(
         conn,
@@ -778,7 +1025,14 @@ def _buscador(settings: Settings, conn: Conexion, k: int) -> Buscador:
         VoyageReranker(llave_voyage, settings.voyage_rerank_model),
     )
     n = settings.rerank_candidates
-    return lambda p: busqueda.reordenar(p, busqueda.candidatos(p, n), k)
+
+    def vector(p: str) -> list[Resultado]:
+        return busqueda.candidatos(p, k)
+
+    def rerank(p: str) -> list[Resultado]:
+        return busqueda.reordenar(p, busqueda.candidatos(p, n), k)
+
+    return vector, rerank
 
 
 def _agente(settings: Settings, conn: Conexion, llm: ClienteLLM) -> Agente:
