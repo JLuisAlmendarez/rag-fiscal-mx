@@ -19,7 +19,13 @@ make env        # crea .env; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
 make up         # Postgres de la app, Chainlit (http://localhost:8000) y Langfuse
 make migrate    # aplica migrations/
 make ingest     # PDFs → chunks, vectores (Voyage) y aristas en Postgres
+make usuario U=jluis ROL=admin   # su usuario para entrar a Chainlit (pide la contraseña)
+make usuarios-prueba            # ana, beto y carla con la contraseña «prueba-123»
 ```
+
+Los usuarios con rol `usuario` tienen límites (`LIMITE_PREGUNTAS_HORA`, 20 por hora, y
+`LIMITE_USD_DIA`, 0.10 USD por día en Ciudad de México); `admin` no. Cada pregunta queda en
+la tabla `consumo` y una pregunta rechazada no llama a Claude.
 
 La ingesta espera los PDFs de diputados.gob.mx con estos nombres: `data/leyes/{CFF,LISR,LIVA}.pdf`
 y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`. Correrla otra vez sin cambios no gasta tokens; las

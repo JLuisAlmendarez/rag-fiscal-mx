@@ -12,6 +12,9 @@ Qué se ve por pregunta:
 - La respuesta, en streaming conforme Claude la escribe.
 - Al final: llamadas a herramientas, costo y tiempo de la pregunta.
 
+Entrada: usuario y contraseña (tabla `usuarios`; se crean con `make usuario`). Sin
+CHAINLIT_AUTH_SECRET en el entorno, Chainlit no arranca.
+
 Memoria: cada chat es un hilo del checkpointer de LangGraph (`thread_id` = la sesión de
 Chainlit). El agente recuerda las preguntas y respuestas de los últimos turnos
 (`MEMORIA_TURNOS`); se pierde al cerrar el chat o reiniciar el servidor.
@@ -20,6 +23,7 @@ El archivo no se llama app.py: Chainlit agrega esta carpeta al path y `app.py` t
 paquete `app`.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Literal, cast
@@ -39,6 +43,7 @@ from app.agente import (
 )
 from app.busqueda import Conexion
 from app.config import get_settings
+from app.limites import Cuota, registrar, revisar
 from app.llm import (
     FragmentoTexto,
     LlamadaHerramienta,
@@ -49,6 +54,7 @@ from app.llm import (
 )
 from app.observabilidad import crear_observador
 from app.tools.buscar import referencias
+from app.usuarios import autenticar
 
 type TipoPaso = Literal["llm", "tool", "run"]
 TIPOS: dict[str, TipoPaso] = {"agente": "llm", "herramientas": "tool", "cerrar": "run"}
@@ -70,6 +76,21 @@ def sin_historial() -> BaseDataLayer:
     el checkpointer de LangGraph.
     """
     return cast("BaseDataLayer", None)
+
+
+@cl.password_auth_callback
+async def entrar(nombre: str, contrasena: str) -> cl.User | None:
+    """Login de Chainlit: usuario y contraseña de la tabla `usuarios` (`make usuario`)."""
+
+    def verificar() -> cl.User | None:
+        with conectar(get_settings()) as conn:
+            usuario = autenticar(conn, nombre, contrasena)
+        if usuario is None:
+            return None
+        return cl.User(identifier=usuario.nombre, metadata={"rol": usuario.rol})
+
+    # scrypt tarda ~50 ms a propósito: en un hilo, para no detener a los demás chats.
+    return await asyncio.to_thread(verificar)
 
 
 @cl.on_chat_start
@@ -107,9 +128,18 @@ async def pregunta(mensaje: cl.Message) -> None:
     sesion = cl.context.session.id
     settings = get_settings()
     observador = crear_observador(settings)
-    # Con autenticación será la persona que entró; mientras tanto, USUARIO_LOCAL.
+    # La persona que entró (su nombre es el user_id de Langfuse). USUARIO_LOCAL solo queda
+    # por si Chainlit corre sin autenticación (desarrollo): entonces no hay límites.
     usuario_cl = cast("cl.User | None", cl.user_session.get("user"))
     usuario = usuario_cl.identifier if usuario_cl else settings.usuario_local
+    metadatos = cast("dict[str, object]", usuario_cl.metadata) if usuario_cl else {}
+    rol = str(metadatos.get("rol", "usuario")) if usuario_cl else "admin"
+    conn = cast("Conexion", cl.user_session.get("conn"))
+    cuota = Cuota(settings.limite_preguntas_hora, settings.limite_usd_dia, settings.zona_horaria)
+    # Antes de llamar a Claude: una pregunta rechazada no cuesta nada.
+    if aviso := await asyncio.to_thread(revisar, conn, usuario, rol, cuota):
+        await cl.Message(content=aviso).send()
+        return
     try:
         # Una traza de Langfuse por pregunta; la sesión agrupa las del mismo chat.
         with observador.pregunta(
@@ -143,6 +173,9 @@ async def pregunta(mensaje: cl.Message) -> None:
     except LLMError as e:
         await cl.Message(content=f"Hubo un error con el modelo: {e}").send()
         return
+    finally:
+        # Cuenta para los límites aunque haya fallado a medias: lo gastado, gastado está.
+        await asyncio.to_thread(registrar, conn, usuario, final["costo_usd"], final["llamadas"])
     await pantalla.terminar(final, perf_counter() - inicio_pregunta)
 
 

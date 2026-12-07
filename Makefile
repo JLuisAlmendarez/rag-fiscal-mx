@@ -3,7 +3,8 @@
 
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
-        lint format typecheck test test-int check eval-comparar eval-busqueda probar-llm agente grafo ui clean
+        usuario usuarios-prueba usuarios lint format typecheck test test-int check \
+        eval-comparar eval-busqueda probar-llm agente grafo ui clean
 
 COMPOSE := docker compose
 
@@ -37,6 +38,15 @@ migrate: ## Aplica las migraciones pendientes a la base de la app
 
 ingest: ## Ingesta los PDFs y embebe lo nuevo (ARGS="--sin-embeddings", "--solo LISR"...)
 	uv run python -m app.ingest $(ARGS)
+
+usuario: ## Crea un usuario de Chainlit o cambia su contraseña: make usuario U=jluis ROL=admin
+	uv run python -m app.usuarios crear $(U) --rol $(or $(ROL),usuario)
+
+usuarios-prueba: ## Crea ana, beto y carla con la contraseña genérica «prueba-123»
+	uv run python -m app.usuarios prueba
+
+usuarios: ## Lista los usuarios de Chainlit
+	uv run python -m app.usuarios listar
 
 db: ## Abre psql dentro del Postgres de la app
 	$(COMPOSE) exec db psql -U rag -d rag

@@ -49,8 +49,12 @@ class Settings(BaseSettings):
     tope_pregunta_usd: float = 0.05
     # Turnos anteriores (pregunta + respuesta final) que recuerda el chat de Chainlit.
     memoria_turnos: int = 6
-    # Usuario de las trazas mientras Chainlit no tenga autenticación (y en la terminal).
+    # Usuario de las trazas de la terminal (en Chainlit es quien inicia sesión).
     usuario_local: str = "local"
+    # Rate limiting de Chainlit para el rol `usuario` (`admin` no tiene límites).
+    limite_preguntas_hora: int = 20
+    limite_usd_dia: float = 0.10
+    zona_horaria: str = "America/Mexico_City"
     # Por corrida de `make eval-comparar`: el agente con Haiku gasta ~0.10 USD en las 30.
     tope_corrida_usd: float = 0.50
 

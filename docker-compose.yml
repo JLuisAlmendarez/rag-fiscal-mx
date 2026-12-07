@@ -1,7 +1,7 @@
 # Entorno local (y, después, el mismo archivo en la VM de Compute Engine).
 #   docker compose up -d --build   -> Postgres de la app, Chainlit y Langfuse
 #   docker compose run --rm migrate -> crea/actualiza las tablas
-# Chainlit: http://localhost:8000  (solo en esta máquina: todavía no tiene autenticación)
+# Chainlit: http://localhost:8000  (solo en esta máquina; pide usuario: make usuario U=...)
 # Langfuse: http://localhost:3000  (usuario y llaves del proyecto salen de .env)
 #
 # Todo lo que no es la UI de Langfuse queda en 127.0.0.1.
@@ -93,6 +93,10 @@ services:
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
       LANGFUSE_HOST: http://langfuse-web:3000
       USUARIO_LOCAL: ${USUARIO_LOCAL:-local}
+      # Firma las sesiones del login: sin él Chainlit no arranca con autenticación.
+      CHAINLIT_AUTH_SECRET: ${CHAINLIT_AUTH_SECRET}
+      LIMITE_PREGUNTAS_HORA: ${LIMITE_PREGUNTAS_HORA:-20}
+      LIMITE_USD_DIA: ${LIMITE_USD_DIA:-0.10}
     ports:
       - 127.0.0.1:8000:8000
     depends_on:
