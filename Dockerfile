@@ -17,14 +17,18 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY migrations ./migrations
 COPY src ./src
 COPY chainlit.md ./
+COPY public ./public
+COPY .chainlit/config.toml ./.chainlit/config.toml
+COPY .chainlit/translations/es.json ./.chainlit/translations/es.json
 RUN uv sync --frozen --no-dev
 
 # El contenedor no corre como root: si alguien lo compromete, no tiene permisos de administrador.
-# Chainlit escribe su configuración (.chainlit/) y los archivos de cada sesión (.files/) al
-# arrancar: esas dos carpetas, y solo esas, son del usuario de la app.
+# Chainlit escribe las traducciones que faltan (.chainlit/translations/; la de español va
+# versionada) y los archivos de cada sesión (.files/): esas dos carpetas, y solo esas, son
+# del usuario de la app. La configuración y el tema se quedan de root, de solo lectura.
 RUN useradd --create-home --uid 1000 app \
-    && mkdir -p .chainlit .files \
-    && chown app:app .chainlit .files
+    && mkdir -p .chainlit/translations .files \
+    && chown app:app .chainlit/translations .files
 USER app
 
 # Los PDFs no se copian: se montan como volumen en /app/data.

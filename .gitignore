@@ -7,7 +7,12 @@ __pycache__/
 # Los PDFs se descargan, no se versionan
 data/**/*.pdf
 .deepeval/
-.chainlit/
+# De .chainlit/ solo se versiona la configuración; las traducciones las crea Chainlit.
+.chainlit/*
+!.chainlit/config.toml
+!.chainlit/translations/
+.chainlit/translations/*
+!.chainlit/translations/es.json
 .files/
 *.patch
 *.csv

@@ -23,6 +23,9 @@ Memoria: cada chat es un hilo del checkpointer de LangGraph (`thread_id` = la se
 Chainlit). El agente recuerda las preguntas y respuestas de los últimos turnos
 (`MEMORIA_TURNOS`); se pierde al cerrar el chat o reiniciar el servidor.
 
+Apariencia: tema blanco y negro en `public/` (theme.json, estilos.css, logos, avatar e
+íconos de los modelos) y la configuración en `.chainlit/config.toml`, los dos versionados.
+
 El archivo no se llama app.py: Chainlit agrega esta carpeta al path y `app.py` taparía el
 paquete `app`.
 """
@@ -109,16 +112,37 @@ async def perfiles(_usuario: cl.User | None = None) -> list[cl.ChatProfile]:
         cl.ChatProfile(
             name=m.nombre,
             markdown_description=DESCRIPCIONES.get(m.id, m.nombre),
+            icon=f"/public/modelos/{m.id}.svg",
             default=m.id == por_omision,
+            starters=SUGERENCIAS,
         )
         for m in modelos_de_chat()
     ]
 
 
 DESCRIPCIONES = {
-    "claude-haiku-5-5": "Anthropic. El modelo con que se midió el agente (29/30 en las evals).",
-    "gpt-6-luna": "OpenAI. Mismo precio que Haiku; razonamiento configurable.",
+    "claude-haiku-5-5": "Modelo de Anthropic.",
+    "gpt-6-luna": "Modelo de OpenAI.",
 }
+
+# Preguntas de ejemplo en la pantalla de inicio: una por ley y una de reglamento.
+SUGERENCIAS = [
+    cl.Starter(label="Tasa general del IVA", message="¿Cuál es la tasa general del IVA?"),
+    cl.Starter(
+        label="Aguinaldo y el ISR",
+        message="¿Qué parte del aguinaldo está exenta del ISR?",
+    ),
+    cl.Starter(
+        label="Artículo 69-B del CFF",
+        message="¿Qué dice el artículo 69-B del Código Fiscal de la Federación?",
+    ),
+    cl.Starter(
+        label="Deducciones personales",
+        message=(
+            "¿Qué deducciones personales puede aplicar una persona física en su declaración anual?"
+        ),
+    ),
+]
 
 
 def _modelo_elegido() -> Modelo:
@@ -160,7 +184,7 @@ async def pregunta(mensaje: cl.Message) -> None:
     grafo = cast("Grafo | None", cl.user_session.get("grafo"))
     modelo = cast("Modelo | None", cl.user_session.get("modelo"))
     if grafo is None or modelo is None:
-        await cl.Message(content="El agente no está disponible; revisa la configuración.").send()
+        await cl.Message(content="El agente no está disponible; revise la configuración.").send()
         return
     pantalla = Pantalla()
     inicio_pregunta = perf_counter()

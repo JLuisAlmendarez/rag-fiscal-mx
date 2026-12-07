@@ -1,0 +1,80 @@
+/*
+ * Tema blanco y negro de rag-fiscal-mx. Los colores salen de public/theme.json (variables
+ * de Chainlit); aquí solo van los detalles que el tema no cubre. Se apoya en los `id` que
+ * Chainlit pone en sus componentes, que son estables; nunca en clases generadas.
+ */
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv11", "ss01";
+  letter-spacing: -0.005em;
+}
+
+/* Encabezado: una línea fina en vez de sombra. */
+#header {
+  border-bottom: 1px solid hsl(var(--border));
+  box-shadow: none;
+}
+
+/* Pantalla de bienvenida y sugerencias: tarjetas planas con borde. */
+#welcome-screen h1,
+#welcome-screen h2 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+#starters button {
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  box-shadow: none;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+#starters button:hover {
+  border-color: hsl(var(--foreground));
+  background: hsl(var(--accent));
+}
+
+/* Caja de texto: borde fino que se marca al escribir. */
+#message-composer {
+  border: 1px solid hsl(var(--input));
+  box-shadow: 0 1px 2px hsl(0 0% 0% / 0.04);
+  transition: border-color 120ms ease;
+}
+
+#message-composer:focus-within {
+  border-color: hsl(var(--foreground));
+}
+
+/* Selector de modelo (perfiles de chat). */
+#chat-profiles {
+  font-weight: 500;
+}
+
+/* Tablas de las respuestas: sin fondo, con líneas finas. */
+.markdown-body table,
+[class*="prose"] table {
+  border-collapse: collapse;
+}
+
+.markdown-body th,
+.markdown-body td,
+[class*="prose"] th,
+[class*="prose"] td {
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+/* Código y citas en monoespaciada. */
+code,
+pre {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+/* La línea de resumen al final de cada respuesta (modelo · búsquedas · costo · tiempo). */
+hr {
+  border-color: hsl(var(--border));
+}
