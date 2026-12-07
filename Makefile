@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
-        lint format typecheck test test-int check eval-comparar eval-busqueda clean
+        lint format typecheck test test-int check eval-comparar eval-busqueda probar-llm clean
 
 COMPOSE := docker compose
 
@@ -76,6 +76,9 @@ eval-comparar: ## Claude sin RAG vs con RAG sobre el golden set, a CSV (gasta to
 
 eval-busqueda: ## Solo recuperación: vector vs vector + reranker, a CSV (gasta Voyage, no Claude)
 	uv run python -m evals.busqueda $(ARGS)
+
+probar-llm: ## Dos llamadas reales a Claude: respuesta, tokens, costo y caché (< 1 centavo)
+	uv run python scripts/probar_llm.py
 
 ## ---------- Ayuda ----------
 
