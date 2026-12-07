@@ -290,15 +290,19 @@
   herramientas_esperadas: [buscar]
   articulos:
     nucleo: [LISR 36]
-    aceptables: [LISR 151, LISR 28, RLISR 3]
+    aceptables: [LISR 151, LISR 28, LISR 148, RLISR 3]
   respuesta:
     tipo: umbral
     valores:
-      - {sujeto: "empresa o persona con actividad empresarial", valor: 175000, unidad: pesos}
-      - {sujeto: asalariado, valor: "no"}
+      - {sujeto: "persona moral", valor: 175000, unidad: pesos}
+      - {sujeto: "persona física", valor: "no"}
   evidencia:
     - {articulo: LISR 36, cita: "Las inversiones en automóviles sólo serán deducibles hasta por un monto de $175,000.00"}
-  notas: "El automóvil no está entre las deducciones personales de LISR 151."
+    - {articulo: LISR 148, cita: "En ningún caso serán deducibles las inversiones o los pagos por el uso o goce temporal de automóviles."}
+  notas: >-
+    LISR 36 es del Título II (personas morales). Las personas físicas no pueden deducirlo:
+    ni con actividad empresarial (LISR 148, fracción III) ni como deducción personal
+    (no está en LISR 151).
 
 # --- Por número: debería usar buscar_articulo; incluye un artículo derogado. (5)
 

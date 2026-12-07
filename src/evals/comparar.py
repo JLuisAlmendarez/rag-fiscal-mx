@@ -103,7 +103,9 @@ respuesta, dilo y deja "valores" vacío.
 SISTEMA_AGENTE = (
     f"{SISTEMA_PRODUCCION}\n# Formato para la evaluación\n\n"
     f"Después de la línea del aviso, {FORMATO.removeprefix('Al final ')}"
-    '- Si no encontraste la respuesta, deja "valores" vacío.\n'
+    '- Si no encontraste la respuesta o la pregunta está fuera de tu alcance, deja "valores" '
+    "vacío, aunque en el texto hayas explicado algo relacionado.\n"
+    '- Si la respuesta es que algo está exento, pon "exento" en valor, no "no".\n'
 )
 
 

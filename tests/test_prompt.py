@@ -31,3 +31,14 @@ def test_alcanza_para_la_cache() -> None:
 
 def test_trato_de_usted() -> None:
     assert "de usted" in SISTEMA
+
+
+def test_no_supone_persona_fisica() -> None:
+    # G11 y G15: el agente contestaba solo para persona física porque el prompt lo decía.
+    assert "a personas físicas" not in SISTEMA
+    assert "No supongas que es persona física" in SISTEMA
+
+
+def test_pide_el_numero_con_su_articulo() -> None:
+    # G13: decía "la tasa general" sin el 16% ni LIVA 1.
+    assert 'No digas "la tasa general"' in SISTEMA
