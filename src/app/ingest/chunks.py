@@ -15,6 +15,7 @@ NIVELES = {
     "RCFF": "reglamento",
     "RLISR": "reglamento",
     "RLIVA": "reglamento",
+    "RMF": "rmf",
 }
 
 # Aproximación: en estos textos en español, un token mide unos 4.2 caracteres.
@@ -63,7 +64,7 @@ class Chunk:
 
 def _encabezado(ordenamiento: str, articulo: Articulo, parte: int, total: int) -> str:
     niveles = [x for x in (articulo.titulo, articulo.capitulo, articulo.seccion) if x]
-    etiqueta = f"Artículo {articulo.id_original.rstrip('.-')}"
+    etiqueta = articulo.etiqueta
     if total > 1:
         etiqueta += f" (parte {parte + 1} de {total})"
     return " › ".join([ordenamiento, *niveles, etiqueta])

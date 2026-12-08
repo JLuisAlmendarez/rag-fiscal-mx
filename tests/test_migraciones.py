@@ -19,9 +19,11 @@ def test_tablas_y_catalogo(conn: psycopg.Connection[tuple[object, ...]]) -> None
     filas = conn.execute(
         "SELECT clave, nivel, reglamenta_a FROM ordenamientos ORDER BY clave"
     ).fetchall()
-    assert len(filas) == 6
+    assert len(filas) == 7
     assert ("RLISR", "reglamento", "LISR") in filas
     assert ("CFF", "ley", None) in filas
+    # La RMF desarrolla varias leyes: no reglamenta a una sola.
+    assert ("RMF", "rmf", None) in filas
 
 
 def test_chunk_con_vector_y_tsvector(conn: psycopg.Connection[tuple[object, ...]]) -> None:

@@ -1,4 +1,4 @@
-"""La tubería completa de un PDF: de páginas a artículos, chunks y referencias."""
+"""La tubería completa de un PDF: de páginas a artículos (o reglas), chunks y referencias."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +10,7 @@ from app.ingest.estructura import Articulo, extraer_articulos, unir_paginas
 from app.ingest.imagenes import Imagen, huellas_del_pdf, insertar_imagenes
 from app.ingest.limpieza import limpiar_pagina
 from app.ingest.referencias import Referencia, extraer_referencias
+from app.ingest.rmf import aristas_de, extraer_reglas, leer_lineas
 
 DATA = Path(__file__).resolve().parents[3] / "data"
 ARCHIVOS = {
@@ -19,6 +20,8 @@ ARCHIVOS = {
     "RCFF": DATA / "reglamentos" / "RCFF.pdf",
     "RLISR": DATA / "reglamentos" / "RLISR.pdf",
     "RLIVA": DATA / "reglamentos" / "RLIVA.pdf",
+    # Una RMF por año: la de 2027 irá al lado como RMF_2027.pdf y solo cambia esta ruta.
+    "RMF": DATA / "rmf" / "RMF_2026.pdf",
 }
 IMAGENES = DATA / "imagenes.yaml"
 
@@ -32,7 +35,19 @@ class Documento:
 
 
 def procesar(clave: str, ruta: Path, imagenes: list[Imagen], maximo: int) -> Documento:
-    """limpiar → unir → artículos → imágenes → chunks y referencias."""
+    """limpiar → unir → artículos → imágenes → chunks y referencias.
+
+    La RMF tiene su propio lector (`app.ingest.rmf`): otro formato de PDF y reglas en vez
+    de artículos. Sus aristas salen del fundamento de cada regla, no del texto.
+    """
+    if clave == "RMF":
+        reglas = extraer_reglas(leer_lineas(ruta))
+        return Documento(
+            clave=clave,
+            articulos=list(reglas),
+            chunks=[c for r in reglas for c in partir_articulo(clave, r, maximo=maximo)],
+            referencias=[a for r in reglas for a in aristas_de(r)],
+        )
     with pymupdf.open(ruta) as doc:  # pyright: ignore[reportUnknownVariableType]
         paginas = [limpiar_pagina(str(p.get_text())) for p in doc]  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportUnknownArgumentType]
     articulos = extraer_articulos(unir_paginas(paginas))

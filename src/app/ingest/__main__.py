@@ -1,7 +1,8 @@
 """Ingesta completa: `uv run python -m app.ingest` (o `make ingest`).
 
-Lee los seis PDFs de data/, los convierte en chunks y aristas, embebe con Voyage lo
-nuevo o cambiado y lo carga a Postgres. Correrla dos veces seguidas no gasta tokens.
+Lee los siete PDFs de data/ (seis normas y la RMF), los convierte en chunks y aristas,
+embebe con Voyage lo nuevo o cambiado y lo carga a Postgres. Correrla dos veces seguidas no
+gasta tokens.
 """
 
 import argparse

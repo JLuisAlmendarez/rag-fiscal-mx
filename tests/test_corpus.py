@@ -1,4 +1,4 @@
-"""Regresión contra los seis PDFs reales: artículos, chunks y aristas de cada uno.
+"""Regresión contra los siete PDFs reales: artículos (o reglas), chunks y aristas de cada uno.
 
 Los números salen del inventario completo de las 997 páginas. Si una reforma cambia
 el PDF, este test avisa que hay que revisar el parser o el chunking.
@@ -19,6 +19,8 @@ ESPERADO = {
     "RCFF": (113, 0, 119, 197, 0),
     "RLISR": (313, 1, 319, 571, 7),
     "RLIVA": (84, 14, 84, 89, 1),
+    # La RMF 2026 del DOF (28-12-2025): reglas en vez de artículos, aristas del fundamento.
+    "RMF": (1208, 0, 1419, 4461, 439),
 }
 
 

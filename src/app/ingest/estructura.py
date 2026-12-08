@@ -107,6 +107,11 @@ class Articulo:
         """Identificador canónico ("1-A Bis"): el mismo que usan las referencias."""
         return normalizar_articulo(self.id_original)
 
+    @property
+    def etiqueta(self) -> str:
+        """Cómo se nombra en el encabezado del chunk: "Artículo 1o.-A"."""
+        return f"Artículo {self.id_original.rstrip('.-')}"
+
 
 def _nivel(linea: str) -> str:
     return linea.split(maxsplit=1)[0].lower().translate(str.maketrans("íó", "io"))
