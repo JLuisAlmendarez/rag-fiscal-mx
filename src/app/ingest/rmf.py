@@ -100,7 +100,9 @@ def _linea(renglon: _Renglon) -> Linea | None:
     tramos = [(t["text"], t["font"]) for t in renglon["spans"] if t["text"].strip()]
     if not tramos:
         return None
-    texto = re.sub(r"\s+", " ", "".join(t for t, _ in tramos)).strip()
+    # El texto, con todos los tramos: un espacio a veces es un tramo aparte (y si se
+    # descarta, "párrafo" + " " + "y" queda "párrafoy").
+    texto = re.sub(r"\s+", " ", "".join(t["text"] for t in renglon["spans"])).strip()
     return Linea(
         texto=texto,
         x=renglon["bbox"][0],

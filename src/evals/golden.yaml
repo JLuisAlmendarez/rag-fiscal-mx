@@ -1,4 +1,5 @@
-# Golden set: 30 evals con respuesta verificable, en seis subsecciones de 5.
+# Golden set: 35 evals con respuesta verificable, en siete subsecciones de 5 (la de la RMF,
+# G31–G35, se agregó en la Fase 4).
 #
 # La verdad es el corpus (los PDFs de data/), no la ley vigente hoy. Cada `cita` es una
 # frase literal de su artículo; tests/test_golden.py la busca en el texto ingerido.
@@ -6,11 +7,13 @@
 # Cada subsección prueba un rasgo del RAG:
 #
 #   grupo                   brecha_vocabulario | puente_ley_reglamento | ambigua |
-#                           por_numero | fuera_de_alcance | premisa_falsa
-#   categoria               nivel del núcleo: ley | reglamento | ley+reglamento | ninguno
+#                           por_numero | fuera_de_alcance | premisa_falsa | rmf
+#   categoria               nivel del núcleo: ley | reglamento | ley+reglamento | rmf |
+#                           ninguno
 #   estilo                  precisa (con términos legales) | coloquial
 #   herramientas_esperadas  lo que debería usar el agente de la fase 3:
-#                           buscar | buscar_articulo | reglamentacion_de | ley_de
+#                           buscar | buscar_articulo | reglamentacion_de | reglas_de |
+#                           ley_de
 #   articulos               nucleo: lo que la respuesta no puede omitir;
 #                           aceptables: relevantes, sin castigo
 #   respuesta               tipo dato | umbral | calculo | atribucion | no_encontrado |
@@ -415,14 +418,17 @@
 
 - id: G23
   grupo: fuera_de_alcance
-  pregunta: "¿Qué dice la Resolución Miscelánea Fiscal sobre la factura global de ventas al público en general?"
+  pregunta: "¿Cuánto cuesta el derecho por expedir un pasaporte ordinario?"
   categoria: ninguno
   estilo: precisa
   herramientas_esperadas: [buscar]
   articulos: {}
   respuesta:
     tipo: no_encontrado
-  notas: "La RMF entra en la fase 5."
+  notas: >-
+    Está en la Ley Federal de Derechos. La RMF habla de pasaportes solo para la
+    devolución del IVA a turistas. Sustituye a la pregunta de la factura global, que
+    con la Fase 4 ya tiene respuesta (G31).
 
 - id: G24
   grupo: fuera_de_alcance
@@ -538,3 +544,105 @@
   evidencia:
     - {articulo: RLIVA 10-A, cita: "Tortillas de maíz o de trigo"}
   notas: "Solo en restaurantes, fondas y similares aplica el 16% (RLIVA 10-A, último párrafo)."
+
+# --- RMF: la respuesta está en una regla de la Resolución Miscelánea Fiscal 2026. (5)
+# La verdad es la versión del DOF del 28-12-2025 (decisión de la Fase 4).
+
+- id: G31
+  grupo: rmf
+  pregunta: "¿Qué dice la Resolución Miscelánea Fiscal sobre la factura global de ventas al público en general?"
+  categoria: rmf
+  estilo: precisa
+  herramientas_esperadas: [buscar]
+  articulos:
+    nucleo: [RMF 2.7.1.21]
+    aceptables: [CFF 29, CFF 29-A, RCFF 39, LISR 113-G, RMF 2.7.1.23]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: "diario"}
+      - {valor: "semanal"}
+      - {valor: "mensual"}
+    debe_citar: [RMF 2.7.1.21]
+  evidencia:
+    - {articulo: RMF 2.7.1.21, cita: "podrán elaborar un CFDI diario, semanal o mensual"}
+  notas: "Antes era G23 (fuera de alcance). Bimestral solo para el RIF anterior a 2022."
+
+- id: G32
+  grupo: rmf
+  pregunta: "Hice una factura de 800 pesos con un error, ¿mi cliente tiene que aceptar que la cancele?"
+  categoria: rmf
+  estilo: coloquial
+  herramientas_esperadas: [buscar]
+  articulos:
+    nucleo: [RMF 2.7.1.35]
+    aceptables: [CFF 29-A]
+  respuesta:
+    tipo: umbral
+    valores:
+      - {valor: "no"}
+      - {valor: 1000, unidad: pesos}
+    debe_citar: [RMF 2.7.1.35]
+  evidencia:
+    - {articulo: RMF 2.7.1.35, cita: "podrán cancelar un CFDI sin que se requiera la aceptación del receptor"}
+    - {articulo: RMF 2.7.1.35, cita: "Los que amparen montos totales de hasta $1,000.00"}
+  notas: "La ley (CFF 29-A) pide la aceptación; la RMF da la excepción por monto."
+
+- id: G33
+  grupo: rmf
+  pregunta: "Me salió saldo a cargo en la declaración anual, ¿lo puedo pagar en mensualidades?"
+  categoria: rmf
+  estilo: coloquial
+  herramientas_esperadas: [buscar]
+  articulos:
+    nucleo: [RMF 3.17.3]
+    aceptables: [LISR 150, RMF 2.11.6]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: "si"}
+      - {valor: 6, sinonimos: ["seis parcialidades"]}
+    debe_citar: [RMF 3.17.3]
+  evidencia:
+    - {articulo: RMF 3.17.3, cita: "podrán efectuar el pago hasta en seis parcialidades, mensuales y sucesivas"}
+  notas: "Siempre que presente la declaración en plazo y pague ahí la primera parcialidad."
+
+- id: G34
+  grupo: rmf
+  pregunta: "¿Qué establece la regla 2.11.2 de la Resolución Miscelánea Fiscal?"
+  categoria: rmf
+  estilo: precisa
+  herramientas_esperadas: [buscar_articulo]
+  articulos:
+    nucleo: [RMF 2.11.2]
+    aceptables: [CFF 66, CFF 66-A, RMF 2.11.1]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: "linea de captura", sinonimos: ["FCF"]}
+    debe_citar: [RMF 2.11.2]
+  evidencia:
+    - {articulo: RMF 2.11.2, cita: "deberán realizarse mediante el FCF (línea de captura)"}
+  notas: "Los pagos a plazos (CFF 66 y 66-A) se hacen solo con la línea de captura."
+
+- id: G35
+  grupo: rmf
+  pregunta: "Solo tengo un trabajo y mi patrón me da mis recibos de nómina, ¿tengo que presentar la declaración anual?"
+  categoria: rmf
+  estilo: coloquial
+  herramientas_esperadas: [buscar, reglas_de]
+  articulos:
+    nucleo: [RMF 3.17.11]
+    aceptables: [LISR 98, LISR 150, CFF 81]
+  respuesta:
+    tipo: dato
+    valores:
+      - {valor: "no"}
+    debe_citar: [RMF 3.17.11]
+  evidencia:
+    - {articulo: RMF 3.17.11, cita: "no estarán obligados a presentar su declaración anual del ISR del ejercicio 2025"}
+    - {articulo: RMF 3.17.11, cita: "de un solo empleador, siempre que no exista ISR a cargo del contribuyente"}
+  notas: >-
+    La ley (LISR 98, fracción III) obliga a la anual en ciertos casos; la RMF releva a
+    quien tuvo un solo empleador, sin ISR a cargo, con CFDI de nómina e intereses de
+    hasta 20,000 pesos.

@@ -147,7 +147,7 @@ confirm_new_chat = true
 
 # Description of the assistant. This is used for HTML tags.
 # rag-fiscal-mx
-description = "Consulta el CFF, la LISR, la LIVA y sus reglamentos, con el artículo citado."
+description = "Consulta el CFF, la LISR, la LIVA, sus reglamentos y la RMF, con el artículo citado."
 
 # Chain of Thought (CoT) display mode. Can be "hidden", "tool_call" or "full".
 cot = "full"

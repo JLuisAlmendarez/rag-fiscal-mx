@@ -98,8 +98,8 @@ MODOS_POR_OMISION: tuple[Modo, ...] = ("rag_rerank", "agente")
 INTRO = """\
 Eres un asistente experto en derecho fiscal federal mexicano: Código Fiscal de la \
 Federación (CFF), Ley del Impuesto sobre la Renta (LISR), Ley del Impuesto al Valor \
-Agregado (LIVA) y sus reglamentos (RCFF, RLISR, RLIVA). Contesta en español, en uno o dos \
-párrafos breves, a la pregunta de una persona.
+Agregado (LIVA), sus reglamentos (RCFF, RLISR, RLIVA) y la Resolución Miscelánea Fiscal \
+(RMF). Contesta en español, en uno o dos párrafos breves, a la pregunta de una persona.
 
 """
 
@@ -251,14 +251,19 @@ def extraer(texto: str) -> Extraido | None:
 
 
 _CITA = re.compile(r"^\s*(CFF|LISR|LIVA|RCFF|RLISR|RLIVA)\b\s*(?:art[íi]culo|art\.)?\s*(.+)$")
+# "RMF 2.7.1.21., fracción I" o "RMF regla 2.7.1.21" -> "RMF 2.7.1.21"
+_CITA_RMF = re.compile(r"^\s*RMF\b\s*(?:regla\s*)?(\d+(?:\.\d+)+)", re.I)
 _CALIFICADOR = re.compile(r",|\s+(?:fracc|p[áa]rr|inc|apartado|primer|segund|[úu]ltimo)", re.I)
 
 
 def normalizar_cita(cita: str) -> str:
-    """'LISR 151, fracción III' -> 'LISR 151'; 'LIVA 1o.-A' -> 'LIVA 1-A'.
+    """'LISR 151, fracción III' -> 'LISR 151'; 'LIVA 1o.-A' -> 'LIVA 1-A';
+    'RMF 2.7.1.21.' -> 'RMF 2.7.1.21'.
 
     Lo que no se entiende se devuelve tal cual: cuenta como cita que no coincide.
     """
+    if regla := _CITA_RMF.match(cita):
+        return f"RMF {regla[1]}"
     m = _CITA.match(cita)
     if m is None:
         return cita.strip()
@@ -314,6 +319,7 @@ _PALABRAS_NUMERO = {
     "dos": 2,
     "tres": 3,
     "cinco": 5,
+    "seis": 6,
     "siete": 7,
     "diez": 10,
     "doce": 12,

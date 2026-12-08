@@ -91,6 +91,8 @@ def test_extraer_invalido(texto: str) -> None:
         ("RLISR artículo 264", "RLISR 264"),
         ("CFF 17-H Bis", "CFF 17-H Bis"),
         ("Ley Aduanera 5", "Ley Aduanera 5"),
+        ("RMF 2.7.1.21.", "RMF 2.7.1.21"),
+        ("RMF regla 2.7.1.35, fracción I", "RMF 2.7.1.35"),
     ],
 )
 def test_normalizar_cita(cita: str, esperado: str) -> None:
@@ -181,7 +183,7 @@ def test_debe_citar_cuenta_como_comprobacion() -> None:
 
 def test_seleccionar() -> None:
     casos = cargar_golden()
-    assert len(seleccionar(casos, None)) == 30
+    assert len(seleccionar(casos, None)) == 35
     assert [c.id for c in seleccionar(casos, ["G30", "G11"])] == ["G11", "G30"]
 
 

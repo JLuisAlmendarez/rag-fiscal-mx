@@ -28,13 +28,14 @@ type Grupo = Literal[
     "por_numero",
     "fuera_de_alcance",
     "premisa_falsa",
+    "rmf",
 ]
-type Categoria = Literal["ley", "reglamento", "ley+reglamento", "ninguno"]
+type Categoria = Literal["ley", "reglamento", "ley+reglamento", "rmf", "ninguno"]
 type Estilo = Literal["precisa", "coloquial"]
 type TipoRespuesta = Literal[
     "dato", "umbral", "calculo", "atribucion", "no_encontrado", "premisa_falsa"
 ]
-type Herramienta = Literal["buscar", "buscar_articulo", "reglamentacion_de", "ley_de"]
+type Herramienta = Literal["buscar", "buscar_articulo", "reglamentacion_de", "reglas_de", "ley_de"]
 
 GRUPOS: tuple[Grupo, ...] = (
     "brecha_vocabulario",
@@ -43,10 +44,12 @@ GRUPOS: tuple[Grupo, ...] = (
     "por_numero",
     "fuera_de_alcance",
     "premisa_falsa",
+    "rmf",
 )
 
-# "LISR 151", "RLIVA 10-A", "CFF 17-H Bis": clave del ordenamiento + identificador canónico.
+# "LISR 151", "RLIVA 10-A", "CFF 17-H Bis", "RMF 2.7.1.21": clave + identificador canónico.
 _REFERENCIA = re.compile(r"^(?P<clave>[A-Z]+) (?P<articulo>\S.*)$")
+_REGLA = re.compile(r"^\d+(?:\.\d+)+$")
 
 
 def separar_referencia(referencia: str) -> tuple[str, str]:
@@ -54,6 +57,10 @@ def separar_referencia(referencia: str) -> tuple[str, str]:
     m = _REFERENCIA.match(referencia)
     if m is None or m["clave"] not in NIVELES:
         raise ValueError(f"referencia inválida: {referencia!r} (se espera 'CLAVE artículo')")
+    if m["clave"] == "RMF":  # una regla: "2.7.1.21", sin punto final
+        if not _REGLA.match(m["articulo"]):
+            raise ValueError(f"{referencia!r}: una regla se escribe como 'RMF 2.7.1.21'")
+        return m["clave"], m["articulo"]
     if normalizar_articulo(m["articulo"]) != m["articulo"]:
         raise ValueError(
             f"{referencia!r} no está en forma canónica: "
@@ -177,6 +184,7 @@ class Caso(_Modelo):
             "ley": {"ley"},
             "reglamento": {"reglamento"},
             "ley+reglamento": {"ley", "reglamento"},
+            "rmf": {"rmf"},
         }[self.categoria]
         if niveles != esperado:
             raise ValueError(

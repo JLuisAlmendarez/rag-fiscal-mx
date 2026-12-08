@@ -43,13 +43,16 @@ def test_caso_valido() -> None:
         ("LISR 151", ("LISR", "151")),
         ("RLIVA 10-A", ("RLIVA", "10-A")),
         ("CFF 69-B", ("CFF", "69-B")),
+        ("RMF 2.7.1.21", ("RMF", "2.7.1.21")),
     ],
 )
 def test_separar_referencia(referencia: str, esperado: tuple[str, str]) -> None:
     assert separar_referencia(referencia) == esperado
 
 
-@pytest.mark.parametrize("referencia", ["LIVA 1o", "LEY 5", "LISR", "lisr 151", "CFF 20-Bis"])
+@pytest.mark.parametrize(
+    "referencia", ["LIVA 1o", "LEY 5", "LISR", "lisr 151", "CFF 20-Bis", "RMF 2.7.1.21.", "RMF 27"]
+)
 def test_referencia_no_canonica_o_desconocida(referencia: str) -> None:
     with pytest.raises(ValueError):
         separar_referencia(referencia)
@@ -149,11 +152,11 @@ def test_ids_repetidos(tmp_path: Path) -> None:
 
 
 def test_el_golden_set_carga() -> None:
-    # Ids seriados G01..G30, en el orden del archivo.
-    assert [c.id for c in cargar_golden()] == [f"G{i:02d}" for i in range(1, 31)]
+    # Ids seriados G01..G35, en el orden del archivo.
+    assert [c.id for c in cargar_golden()] == [f"G{i:02d}" for i in range(1, 36)]
 
 
-def test_seis_subsecciones_de_cinco() -> None:
+def test_siete_subsecciones_de_cinco() -> None:
     assert Counter(c.grupo for c in cargar_golden()) == dict.fromkeys(GRUPOS, 5)
 
 

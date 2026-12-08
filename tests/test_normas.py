@@ -1,4 +1,4 @@
-"""buscar_articulo, reglamentacion_de y ley_de: identificadores y SQL contra Postgres real."""
+"""Las herramientas de normas: identificadores y SQL contra Postgres real."""
 
 import asyncio
 from collections.abc import Coroutine, Iterator
@@ -9,7 +9,7 @@ import pytest
 from app.busqueda import Conexion
 from app.tools.base import HerramientaError
 from app.tools.buscar import referencias
-from app.tools.normas import LEYES, REGLAMENTOS, Normas, leer_argumentos, orden_natural
+from app.tools.normas import LEYES, REGLAMENTOS, RMF, Normas, leer_argumentos, orden_natural
 
 # --- Unitarios ----------------------------------------------------------------------
 
@@ -45,6 +45,21 @@ def test_articulo_irreconocible() -> None:
 
 def test_orden_natural() -> None:
     assert sorted(["27-A", "9", "27", "152"], key=orden_natural) == ["9", "27", "27-A", "152"]
+    reglas = ["2.10.1", "2.7.1.21", "2.7.1.9", "11.1.1"]
+    assert sorted(reglas, key=orden_natural) == ["2.7.1.9", "2.7.1.21", "2.10.1", "11.1.1"]
+
+
+@pytest.mark.parametrize("crudo", ["2.7.1.21", "2.7.1.21.", "Regla 2.7.1.21"])
+def test_numero_de_regla(crudo: str) -> None:
+    assert leer_argumentos({"ordenamiento": "rmf", "articulo": crudo}, (RMF,)) == (
+        "RMF",
+        "2.7.1.21",
+    )
+
+
+def test_regla_irreconocible() -> None:
+    with pytest.raises(HerramientaError, match=r"2\.7\.1\.21"):
+        leer_argumentos({"ordenamiento": "RMF", "articulo": "27"}, (RMF,))
 
 
 # --- Integración --------------------------------------------------------------------
@@ -78,14 +93,22 @@ def conn(url_migrada: str) -> Iterator[Conexion]:
             ("RLISR", "reglamento", "152", 0, 1, "Viáticos sin comprobar.", False),
             ("RLISR", "reglamento", "155", 0, 1, "Casa habitación ante notario.", False),
             ("RLIVA", "reglamento", "2", 0, 1, "Artículo 2. Derogado.", True),
+            ("RMF", "rmf", "3.3.1.17", 0, 1, "Opción de no presentar el aviso.", False),
+            ("RMF", "rmf", "3.17.11", 0, 1, "Ingresos por salarios exentos.", False),
         ]
+        nombres = {"3.3.1.17": "Viáticos sin aviso", "3.17.11": "Declaración de asalariados"}
         for o, n, a, p, t, texto, d in chunks:
-            c.execute(_CHUNK, (o, n, a, p, t, f"{o} › Artículo {a}", texto, f"h{o}{a}{p}", d))
+            etiqueta = f"Regla {a}. {nombres[a]}" if o == "RMF" else f"Artículo {a}"
+            c.execute(_CHUNK, (o, n, a, p, t, f"{o} › {etiqueta}", texto, f"h{o}{a}{p}", d))
         aristas = [
             ("RLISR", "152", "LISR", "93", "artículo 93, fracción XVII de la Ley"),
             ("RLISR", "155", "LISR", "93", "artículo 93, fracción XIX de la Ley"),
             ("RLISR", "155", EXTERNA, "2", "artículo 2 del Código Civil Federal"),
             ("RLISR", "155", "RLISR", "152", "artículo 152 de este Reglamento"),  # propia
+            ("RMF", "3.3.1.17", "LISR", "93", "LISR 93, RLISR 152"),
+            ("RMF", "3.3.1.17", "RLISR", "152", "LISR 93, RLISR 152"),
+            ("RMF", "3.17.11", "LISR", "93", "LISR 93, RMF 3.3.1.17."),
+            ("RMF", "3.17.11", "RMF", "3.3.1.17", "LISR 93, RMF 3.3.1.17."),
         ]
         for fila in aristas:
             c.execute(_ARISTA, fila)
@@ -147,4 +170,50 @@ def test_sin_aristas(conn: Conexion) -> None:
     )
     assert llamar(normas.ley_de({"ordenamiento": "RLIVA", "articulo": "2"})) == (
         "RLIVA 2 no cita ningún artículo de ley."
+    )
+
+
+# --- RMF ----------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+def test_buscar_regla_trae_su_nombre(conn: Conexion) -> None:
+    normas = Normas(conn)
+    salida = llamar(normas.buscar_articulo({"ordenamiento": "RMF", "articulo": "3.17.11"}))
+    assert salida == (
+        "[RMF 3.17.11] (rmf) Regla 3.17.11. Declaración de asalariados\n"
+        "Ingresos por salarios exentos."
+    )
+    ausente = llamar(normas.buscar_articulo({"ordenamiento": "RMF", "articulo": "9.9.9"}))
+    assert ausente == "No existe la regla 9.9.9 en la RMF 2026."
+
+
+@pytest.mark.integration
+def test_reglas_de_un_articulo(conn: Conexion) -> None:
+    salida = llamar(Normas(conn).reglas_de({"ordenamiento": "LISR", "articulo": "93"}))
+    assert salida.startswith("Reglas de la RMF que citan LISR 93: 2.")
+    assert referencias(salida) == ["RMF 3.3.1.17", "RMF 3.17.11"]  # en orden de regla
+
+
+@pytest.mark.integration
+def test_reglas_de_sin_presupuesto_lista_sus_nombres(conn: Conexion) -> None:
+    normas = Normas(conn, presupuesto_tokens=1)
+    salida = llamar(normas.reglas_de({"ordenamiento": "RLISR", "articulo": "152"}))
+    assert "- RMF 3.3.1.17: «Regla 3.3.1.17. Viáticos sin aviso»" in salida
+
+
+@pytest.mark.integration
+def test_reglamentacion_de_no_mezcla_la_rmf(conn: Conexion) -> None:
+    salida = llamar(Normas(conn).reglamentacion_de({"ordenamiento": "LISR", "articulo": "93"}))
+    assert all(not r.startswith("RMF") for r in referencias(salida))
+
+
+@pytest.mark.integration
+def test_ley_de_una_regla_trae_todo_su_fundamento(conn: Conexion) -> None:
+    normas = Normas(conn)
+    salida = llamar(normas.ley_de({"ordenamiento": "RMF", "articulo": "3.17.11"}))
+    assert salida.startswith("Fundamento que cita RMF 3.17.11: 2.")
+    assert referencias(salida) == ["LISR 93", "RMF 3.3.1.17"]
+    assert llamar(normas.reglas_de({"ordenamiento": "CFF", "articulo": "1"})) == (
+        "Ninguna regla de la RMF cita CFF 1."
     )

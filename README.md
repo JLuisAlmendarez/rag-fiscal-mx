@@ -1,13 +1,14 @@
 # rag-fiscal-mx
 
 Agente de RAG sobre el derecho fiscal federal mexicano: el Código Fiscal de la Federación
-(CFF), la Ley del ISR (LISR), la Ley del IVA (LIVA) y sus tres reglamentos. Contesta en
-español citando el artículo de cada dato, distingue lo que dice la ley de lo que agrega el
-reglamento y dice "no lo encontré" cuando la respuesta no está en esas seis normas.
+(CFF), la Ley del ISR (LISR), la Ley del IVA (LIVA), sus tres reglamentos y la Resolución
+Miscelánea Fiscal para 2026 (RMF). Contesta en español citando el artículo o la regla de
+cada dato, distingue lo que dice la ley de lo que agregan el reglamento y la RMF, y dice "no
+lo encontré" cuando la respuesta no está en esas siete normas.
 
-Estado: fases 0 (base), 1 (ingesta), 2 (búsqueda) y 3 (agente e interfaz) terminadas. La
-fase 4 (Resolución Miscelánea Fiscal) está aplazada hasta la RMF 2027; lo siguiente es
-desplegar en una VM de GCP.
+Estado: fases 0 (base), 1 (ingesta), 2 (búsqueda), 3 (agente e interfaz) y 4 (RMF)
+terminadas. La RMF es la publicada en el DOF el 28-12-2025, sin sus modificaciones
+posteriores. Lo siguiente es desplegar en una VM de GCP.
 
 ## Resultados
 
@@ -81,12 +82,14 @@ Herramientas:
 | Herramienta | Qué hace |
 |---|---|
 | `buscar` | Por tema: los 30 más parecidos del vector, reordenados por `rerank-3`, se queda con 5 |
-| `buscar_articulo` | El texto completo de un artículo por número; marca los derogados |
+| `buscar_articulo` | El texto completo de un artículo (o regla de la RMF) por número; marca los derogados |
 | `reglamentacion_de` | De un artículo de ley, los artículos de reglamento que lo desarrollan |
-| `ley_de` | De un artículo de reglamento, los de ley en que se apoya |
+| `reglas_de` | De un artículo de ley o reglamento, las reglas de la RMF que lo desarrollan |
+| `ley_de` | De un artículo de reglamento o una regla, lo que cita como fundamento |
 
-Las dos últimas recorren la tabla `referencias`: un grafo de citas entre artículos que se
-extrae del texto en la ingesta. Límites por pregunta: 5 llamadas a herramientas y 0.05 USD.
+Las tres últimas recorren la tabla `referencias`: un grafo de citas entre artículos que se
+extrae en la ingesta, del texto en leyes y reglamentos y del fundamento (la línea en
+cursiva al final de cada regla) en la RMF. Límites por pregunta: 5 llamadas a herramientas y 0.05 USD.
 
 Decisiones principales (el detalle está en el doc de arquitectura):
 
@@ -121,7 +124,7 @@ make usuarios-prueba            # ana, beto y carla, con la contraseña «prueba
 ```
 
 La ingesta espera los PDFs de diputados.gob.mx con estos nombres: `data/leyes/{CFF,LISR,LIVA}.pdf`
-y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`. Correrla otra vez sin cambios no gasta tokens; las
+y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`, más la RMF del DOF en `data/rmf/RMF_2026.pdf`. Correrla otra vez sin cambios no gasta tokens; las
 opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo LISR`, `--reembeber`,
 `--sin-tope`).
 
@@ -190,8 +193,9 @@ make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin AP
 make eval-busqueda                          # solo la búsqueda, sin Claude: vector vs rerank
 ```
 
-El golden set (`src/evals/golden.yaml`) tiene 30 preguntas en seis grupos de 5: brecha de
-vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance y premisa falsa.
+El golden set (`src/evals/golden.yaml`) tiene 35 preguntas en siete grupos de 5: brecha de
+vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance, premisa falsa y
+RMF (agregado en la Fase 4; los resultados de arriba son de las 30 anteriores).
 Cada respuesta esperada se comprueba con código, sin un LLM que califique, y un test revisa
 que la cita de evidencia de cada caso aparezca en el texto ingerido.
 
