@@ -16,3 +16,4 @@ data/**/*.pdf
 .files/
 *.patch
 *.csv
+*:Zone.Identifier

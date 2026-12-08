@@ -12,24 +12,31 @@ posteriores. Lo siguiente es desplegar en una VM de GCP.
 
 ## Resultados
 
-Golden set de 30 preguntas verificables, con Claude Haiku 5.5 como modelo del agente y del
-juez. Corrida del 2026-12-07.
+Golden set de 35 preguntas verificables (30 de leyes y reglamentos y 5 de la RMF), con
+Claude Haiku 5.5 como modelo del agente. Corrida del 2026-12-07, ya con la RMF cargada.
 
 | Criterio de éxito | Umbral | Agente |
 |---|---|---|
 | Jerarquía ley / reglamento* (aproximada) | 100% | 11/11 |
-| Fuera de alcance* ("no lo encontré") | 100% | 4/5 (G23, caso conocido) |
+| Fuera de alcance* ("no lo encontré") | 100% | 5/5 |
 | Premisa falsa corregida* | 100% | 5/5 |
-| Disclaimer presente* | 100% | 30/30 |
-| Hit: encontró el artículo clave | ≥ 85% | 25/25 |
-| Faithfulness (DeepEval) | ≥ 0.85 | 0.98 |
-| Answer relevancy (DeepEval) | ≥ 0.80 | 0.95 |
+| Disclaimer presente* | 100% | 35/35 |
+| Hit: encontró el artículo clave | ≥ 85% | 30/30 |
+| Faithfulness (DeepEval)† | ≥ 0.85 | 0.98 |
+| Answer relevancy (DeepEval)† | ≥ 0.80 | 0.95 |
+| Herramientas esperadas usadas | ≥ 80% | 84% |
 | Llamadas a herramientas | ≤ 3 de promedio | 1.8 |
-| Latencia p95 | < 20 s | 11.3 s |
+| Latencia p95 | < 20 s | 8.1 s |
 
-\* No negociables.
+\* No negociables. † Medidas antes de la RMF, sobre 25 casos con Haiku de juez.
 
-El agente contra un RAG de una sola llamada (las mismas 30 preguntas, misma corrida):
+Aciertos: 33/35, y los 5 de la RMF responden bien. Las dos fallas (G09 y G33) son de
+formato: la respuesta dice "Sí" y cita bien, pero el bloque JSON que se califica no trae el
+sí; el formato de evaluación ya lo pide. Los 1,419 chunks de la RMF no le quitaron lugar a
+la ley: todos los grupos anteriores siguen con hit completo. La corrida costó 0.056 USD.
+
+El agente contra un RAG de una sola llamada (las 30 preguntas de antes de la RMF, en una
+corrida anterior del mismo día):
 
 | | rag_rerank | agente |
 |---|---|---|
@@ -69,7 +76,7 @@ El agente es un grafo de LangGraph, sin LangChain:
 ```mermaid
 flowchart TD
     S([inicio]) --> PR[preparar<br/>recorta el historial,<br/>reinicia los límites]
-    PR --> A[agente<br/>Claude decide]
+    PR --> A[agente<br/>el modelo decide]
     A -- pide herramientas --> H[herramientas]
     H --> A
     A -- pasaría un límite --> CE[cerrar<br/>respuesta sin herramientas]
@@ -89,13 +96,18 @@ Herramientas:
 
 Las tres últimas recorren la tabla `referencias`: un grafo de citas entre artículos que se
 extrae en la ingesta, del texto en leyes y reglamentos y del fundamento (la línea en
-cursiva al final de cada regla) en la RMF. Límites por pregunta: 5 llamadas a herramientas y 0.05 USD.
+cursiva al final de cada regla) en la RMF. Límites por pregunta: 5 llamadas a herramientas
+y 0.05 USD.
 
 Decisiones principales (el detalle está en el doc de arquitectura):
 
 - **Capa `llm/` propia:** `chat()` y `chat_stream()` asíncronos, caché de prompt y costo en
-  dólares por llamada. El agente, las evals y el juez de DeepEval la usan; cambiar de
-  proveedor es escribir un adaptador.
+  dólares por llamada, con adaptadores para Anthropic (Claude) y OpenAI (API de Responses).
+  Un catálogo de modelos es la única fuente de qué modelos hay; el agente, las evals y el
+  juez de DeepEval la usan.
+- **RMF por regla:** un lector propio corta el PDF del DOF por su formato (negritas,
+  cursivas y márgenes), y las aristas salen del fundamento de cada regla. Es la versión del
+  28-12-2025, sin modificaciones ni anexos; el agente lo avisa cuando cita una regla.
 - **Memoria por chat** con el checkpointer de LangGraph. Recuerda pregunta y respuesta de
   los últimos 6 turnos, sin los resultados de herramientas, para que el costo no crezca con
   cada turno.
@@ -109,13 +121,15 @@ Decisiones principales (el detalle está en el doc de arquitectura):
 
 - [uv](https://docs.astral.sh/uv/) y Python 3.13
 - Docker con Compose v2 (Langfuse pide unos 4 GB de RAM libres)
-- Llaves de Anthropic y de Voyage (la de Voyage se crea en MongoDB Atlas)
+- Llaves de Anthropic y de Voyage (la de Voyage se crea en MongoDB Atlas); la de OpenAI,
+  solo para usar GPT-6 Luna
 
 ## Arranque local
 
 ```bash
 make install    # dependencias + hook de pre-commit
-make env        # crea .env con secretos aleatorios; luego pega ANTHROPIC_API_KEY y VOYAGE_API_KEY
+make env        # crea .env con secretos aleatorios; luego pega ANTHROPIC_API_KEY,
+                # VOYAGE_API_KEY y, si usará Luna, OPENAI_API_KEY
 make up         # Postgres, Chainlit, la API y Langfuse
 make migrate    # aplica migrations/
 make ingest     # PDFs → chunks, vectores (Voyage) y aristas en Postgres
@@ -123,10 +137,11 @@ make usuario U=jluis ROL=admin   # su usuario (pide la contraseña)
 make usuarios-prueba            # ana, beto y carla, con la contraseña «prueba-123»
 ```
 
-La ingesta espera los PDFs de diputados.gob.mx con estos nombres: `data/leyes/{CFF,LISR,LIVA}.pdf`
-y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`, más la RMF del DOF en `data/rmf/RMF_2026.pdf`. Correrla otra vez sin cambios no gasta tokens; las
-opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo LISR`, `--reembeber`,
-`--sin-tope`).
+La ingesta espera los PDFs de diputados.gob.mx con estos nombres:
+`data/leyes/{CFF,LISR,LIVA}.pdf` y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`, más la RMF del
+DOF (28-12-2025) en `data/rmf/RMF_2026.pdf`. Correrla otra vez sin cambios no gasta tokens;
+las opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo RMF`,
+`--reembeber`, `--sin-tope`).
 
 `make` sin argumentos lista todos los comandos.
 
@@ -134,7 +149,7 @@ opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo LISR`, `-
 
 | Dónde | Para qué |
 |---|---|
-| <http://localhost:8000> | Chainlit: el chat, con cada paso del agente visible y memoria por chat |
+| <http://localhost:8000> | Chainlit: el chat en blanco y negro, con cada paso del agente visible y memoria por chat |
 | <http://localhost:8001/docs> | La API, con su documentación interactiva |
 | <http://localhost:3000> | Langfuse: una traza por pregunta, agrupadas por chat y por usuario |
 | `make agente P="¿Qué dice el artículo 69-B del CFF?"` | El agente en la terminal, paso a paso |
@@ -173,9 +188,10 @@ lo mismo hasta 272K tokens de prompt, y su razonamiento se cobra como salida):
 | | Costo | Tiempo |
 |---|---|---|
 | Una pregunta al agente | ~0.002 USD | ~7 s |
-| `make eval-comparar` (30 preguntas, rag_rerank y agente) | ~0.09 USD | ~6 min |
+| `make eval-comparar ARGS="--modos agente"` (35 preguntas) | ~0.06 USD | ~6 min |
+| `make eval-comparar` (rag_rerank y agente) | ~0.10 USD | ~7 min |
 | Lo mismo con `--juez` | ~0.45 USD | ~35 min |
-| Ingesta completa (embeddings de Voyage) | centavos | minutos |
+| Ingesta completa (embeddings de Voyage, ~1.35 M de tokens con la RMF) | centavos | minutos |
 
 Cada corrida de evals tiene un tope de gasto (`--tope`, 0.50 USD por omisión) que la detiene
 antes de pasarse.
@@ -195,7 +211,7 @@ make eval-busqueda                          # solo la búsqueda, sin Claude: vec
 
 El golden set (`src/evals/golden.yaml`) tiene 35 preguntas en siete grupos de 5: brecha de
 vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance, premisa falsa y
-RMF (agregado en la Fase 4; los resultados de arriba son de las 30 anteriores).
+RMF (G31–G35, agregado en la Fase 4).
 Cada respuesta esperada se comprueba con código, sin un LLM que califique, y un test revisa
 que la cita de evidencia de cada caso aparezca en el texto ingerido.
 
@@ -229,13 +245,16 @@ active la protección de rama en `main` exigiendo el check `CI`.
 
 ```
 migrations/     SQL numerado (yoyo), con rollback: 001 ordenamientos, chunks y referencias;
-                002 derogados y normas externas; 003 usuarios; 004 consumo
+                002 derogados y normas externas; 003 usuarios; 004 consumo;
+                005 modelo en consumo; 006 la RMF
 data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml
-src/app/        config, migrate, ingest/ (PDF → chunks y referencias), busqueda,
-                llm/ (Claude, caché, precios), tools/ (las cuatro herramientas),
-                agente/ (grafo, prompt, fábrica), observabilidad (Langfuse),
-                usuarios, limites, api (FastAPI)
+src/app/        config, migrate, ingest/ (PDF → chunks y referencias; rmf.py para la RMF),
+                busqueda, llm/ (Claude, OpenAI, catálogo de modelos, caché, precios),
+                tools/ (las cinco herramientas), agente/ (grafo, prompt, fábrica),
+                observabilidad (Langfuse), usuarios, limites, api (FastAPI)
 src/ui/         Chainlit
+public/         tema blanco y negro de Chainlit: colores, CSS, logos e íconos
+.chainlit/      configuración y traducción al español de Chainlit (versionadas)
 src/evals/      golden set, eval-comparar, eval-busqueda y el juez de DeepEval
 tests/          unit e integración
 ```
