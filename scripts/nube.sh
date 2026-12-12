@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Operación de la nube (GCP). Se usa con make: nube-bootstrap, nube-base-plan, nube-base-up,
-# nube-secretos, nube-encender, nube-apagar y nube-check.
+# Operación de la nube (GCP). Se usa con los objetivos nube-* de make (make help).
 #
 # Del .env solo lee las variables que usa cada comando; a OpenTofu nunca le pasa llaves.
 set -euo pipefail
@@ -30,6 +29,9 @@ PROYECTO=$(exigir NUBE_PROYECTO)
 REGION=$(leer NUBE_REGION)
 REGION=${REGION:-us-central1}
 BUCKET_ESTADO="${PROYECTO}-tofu"
+BUCKET_DATOS="${PROYECTO}-datos"
+REGISTRO="${REGION}-docker.pkg.dev"
+REPOSITORIO="${REGISTRO}/${PROYECTO}/rag"
 
 nube() { gcloud --project="$PROYECTO" --quiet "$@"; }
 
@@ -46,7 +48,12 @@ bootstrap() {
     nube storage buckets update "gs://$BUCKET_ESTADO" --versioning
 }
 
-# tofu <plan|apply> en infra/base. apply muestra el plan y pide confirmación.
+# tofu <plan|apply> en un stack. apply muestra el plan y pide confirmación.
+stack() {
+    tofu -chdir="infra/$1" init -input=false -reconfigure -backend-config="bucket=$BUCKET_ESTADO"
+    tofu -chdir="infra/$1" "$2"
+}
+
 base() {
     local facturacion monto moneda
     facturacion=$(exigir NUBE_FACTURACION)
@@ -54,8 +61,86 @@ base() {
     moneda=$(leer NUBE_MONEDA)
     export TF_VAR_proyecto=$PROYECTO TF_VAR_region=$REGION TF_VAR_cuenta_facturacion=$facturacion
     export TF_VAR_presupuesto_monto=${monto:-10} TF_VAR_presupuesto_moneda=${moneda:-USD}
-    tofu -chdir=infra/base init -input=false -reconfigure -backend-config="bucket=$BUCKET_ESTADO"
-    tofu -chdir=infra/base "$1"
+    stack base "$1"
+}
+
+# La etiqueta de las imágenes es el commit: TAG, o el actual.
+etiqueta() {
+    git rev-parse --verify --quiet --short=12 "${TAG:-HEAD}^{commit}" ||
+        fallar "no existe el commit ${TAG:-HEAD}"
+}
+
+# Construye app y evals desde el commit, no desde la carpeta: lo que no está en git no entra.
+imagen() {
+    local tag nombre
+    tag=$(etiqueta)
+    nube auth print-access-token |
+        docker login -u oauth2accesstoken --password-stdin "https://$REGISTRO" >/dev/null
+    for nombre in app evals; do
+        git archive "$tag" | docker build --platform linux/amd64 --target "$nombre" \
+            -t "$REPOSITORIO/$nombre:$tag" -
+        docker push "$REPOSITORIO/$nombre:$tag"
+    done
+}
+
+app() {
+    local tag host nombre
+    tag=$(etiqueta)
+    host=$(exigir NUBE_LANGFUSE_HOST)
+    if [[ $1 == apply ]]; then
+        for nombre in app evals; do
+            nube artifacts docker images describe "$REPOSITORIO/$nombre:$tag" >/dev/null 2>&1 ||
+                fallar "falta la imagen $nombre:$tag en Artifact Registry (make nube-imagen)"
+        done
+    fi
+    export TF_VAR_proyecto=$PROYECTO TF_VAR_region=$REGION TF_VAR_bucket_estado=$BUCKET_ESTADO
+    export TF_VAR_etiqueta=$tag TF_VAR_langfuse_host=$host
+    stack app "$1"
+}
+
+# El bucket queda con la misma forma que data/.
+datos() {
+    local carpeta
+    for carpeta in leyes reglamentos rmf; do
+        nube storage cp "data/$carpeta/*.pdf" "gs://$BUCKET_DATOS/$carpeta/"
+    done
+    nube storage cp data/imagenes.yaml "gs://$BUCKET_DATOS/"
+}
+
+# Corre un job, espera a que termine y muestra lo que imprimió. Falla si el job falló.
+correr() {
+    local job=$1 ejecucion exitosas fin="" opciones=()
+    shift
+    [[ $(politica) == ALWAYS ]] || fallar "la base está apagada (make nube-encender)"
+    if (($#)); then
+        opciones=("--args=$(
+            IFS=,
+            printf '%s' "$*"
+        )")
+    fi
+    ejecucion=$(nube run jobs execute "rag-$job" --region="$REGION" --async \
+        --format='value(metadata.name)' "${opciones[@]}")
+    [[ -n $ejecucion ]] || fallar "no se pudo iniciar rag-$job"
+    echo "Corriendo $ejecucion..."
+    while [[ -z $fin ]]; do
+        sleep 5
+        fin=$(nube run jobs executions describe "$ejecucion" --region="$REGION" \
+            --format='value(status.completionTime)')
+    done
+    sleep 5 # los registros llegan con unos segundos de retraso
+    nube logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=$ejecucion" \
+        --order=asc --limit=1000 --format='value(textPayload)'
+    exitosas=$(nube run jobs executions describe "$ejecucion" --region="$REGION" \
+        --format='value(status.succeededCount)')
+    [[ $exitosas == 1 ]] || fallar "$ejecucion falló"
+}
+
+# La contraseña se pide y se cifra aquí; a la nube solo viaja el hash.
+usuario() {
+    local hash
+    [[ -n ${1:-} ]] || fallar "falta el nombre: make nube-usuario U=jluis ROL=admin"
+    hash=$(uv run python -m app.usuarios hash)
+    correr usuarios crear "$1" --rol "${2:-usuario}" --hash "$hash"
 }
 
 # Sube una llave del .env como versión nueva del secreto, solo si cambió. El valor va por
@@ -104,8 +189,14 @@ check() {
 }
 
 case "${1:-}" in
-    bootstrap | secretos | encender | apagar | check) "$1" ;;
+    bootstrap | secretos | encender | apagar | check | imagen | datos) "$1" ;;
     base-plan) base plan ;;
     base-up) base apply ;;
-    *) fallar "uso: scripts/nube.sh bootstrap|base-plan|base-up|secretos|encender|apagar|check" ;;
+    app-plan) app plan ;;
+    app-up) app apply ;;
+    migrar) correr migrar ;;
+    ingesta | evals) correr "$@" ;;
+    usuario) usuario "${2:-}" "${3:-}" ;;
+    usuarios) correr usuarios listar ;;
+    *) fallar "orden desconocida: ${1:-ninguna} (make help)" ;;
 esac

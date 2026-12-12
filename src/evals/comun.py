@@ -1,6 +1,7 @@
 """Lo que comparten las corridas de evaluación: errores, llaves, CSV y búsqueda con Voyage."""
 
 import csv
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, Self
@@ -11,7 +12,10 @@ from pydantic import SecretStr
 
 from app.busqueda import Reordenador, Resultado, buscar_vector
 
-RESULTADOS = Path(__file__).resolve().parents[2] / "resultados"
+# En la nube apunta al bucket de datos (infra/app/jobs.tf).
+RESULTADOS = Path(
+    os.environ.get("RESULTADOS_DIR") or Path(__file__).resolve().parents[2] / "resultados"
+)
 
 type Conexion = psycopg.Connection[tuple[object, ...]]
 

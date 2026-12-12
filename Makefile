@@ -6,7 +6,8 @@
         usuario usuario-hash usuarios-prueba usuarios lint format typecheck test test-int check \
         eval-comparar eval-busqueda probar-llm agente grafo api ui clean \
         nube-bootstrap nube-base-plan nube-base-up nube-secretos nube-encender nube-apagar \
-        nube-check
+        nube-check nube-imagen nube-app-plan nube-app-up nube-datos nube-migrar \
+        nube-ingesta nube-usuario nube-usuarios nube-evals
 
 COMPOSE := docker compose
 
@@ -122,6 +123,33 @@ nube-base-up: ## Aplica infra/base (red, Cloud SQL, buckets, secretos...); pide 
 
 nube-secretos: ## Sube las llaves del .env a Secret Manager (solo las que cambiaron)
 	bash scripts/nube.sh secretos
+
+nube-imagen: ## Construye las imágenes del commit actual y las sube a Artifact Registry
+	bash scripts/nube.sh imagen
+
+nube-app-plan: ## Muestra qué cambiaría en infra/app; otra versión con TAG=<commit>
+	TAG="$(TAG)" bash scripts/nube.sh app-plan
+
+nube-app-up: ## Despliega Chainlit, la API y los jobs; pide confirmación. Volver atrás: TAG=<commit>
+	TAG="$(TAG)" bash scripts/nube.sh app-up
+
+nube-datos: ## Sube los PDFs e imagenes.yaml al bucket de datos
+	bash scripts/nube.sh datos
+
+nube-migrar: ## Job: aplica las migraciones en Cloud SQL
+	bash scripts/nube.sh migrar
+
+nube-ingesta: ## Job: ingesta los PDFs del bucket (gasta Voyage si hay algo nuevo)
+	bash scripts/nube.sh ingesta $(ARGS)
+
+nube-usuario: ## Job: crea un usuario o cambia su contraseña; solo viaja el hash: U=jluis ROL=admin
+	bash scripts/nube.sh usuario "$(U)" "$(or $(ROL),usuario)"
+
+nube-usuarios: ## Job: lista los usuarios de la nube
+	bash scripts/nube.sh usuarios
+
+nube-evals: ## Job: golden set en la nube (gasta tokens; tope 0.50 USD): ARGS="--modos agente"
+	bash scripts/nube.sh evals $(ARGS)
 
 nube-encender: ## Enciende Cloud SQL (se cobra por hora)
 	bash scripts/nube.sh encender

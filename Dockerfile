@@ -1,5 +1,6 @@
-# Imagen única de la aplicación: migraciones, ingesta, API y Chainlit.
-FROM python:3.13-slim
+# Dos imágenes: `app` (migraciones, ingesta, usuarios, API y Chainlit; la de omisión) y
+# `evals` (docker build --target evals), que agrega DeepEval.
+FROM python:3.13-slim AS comun
 
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /bin/
 
@@ -31,5 +32,15 @@ RUN useradd --create-home --uid 1000 app \
     && chown app:app .chainlit/translations .files
 USER app
 
+# ---------- Evals ----------
+FROM comun AS evals
+USER root
+RUN uv sync --frozen --no-dev --group evals \
+    && mkdir .deepeval && chown app:app .deepeval
+USER app
+CMD ["python", "-m", "evals.comparar"]
+
+# ---------- Aplicación ----------
+FROM comun AS app
 # Los PDFs no se copian: se montan como volumen en /app/data.
 CMD ["python", "-m", "app.migrate"]

@@ -22,8 +22,10 @@ dependencies = [
 ]
 
 [dependency-groups]
+# Lo que necesita `evals` además de la app; va en su propia imagen (Dockerfile, etapa evals).
+evals = ["deepeval>=4.3.7"]
 dev = [
-    "deepeval>=4.3.7",
+    { include-group = "evals" },
     "httpx>=0.29.0",
     "pre-commit>=4.7.0",
     "pyright>=1.1.414",

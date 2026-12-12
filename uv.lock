@@ -3626,6 +3626,9 @@ dev = [
     { name = "testcontainers" },
     { name = "types-pyyaml" },
 ]
+evals = [
+    { name = "deepeval" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -3658,6 +3661,7 @@ dev = [
     { name = "testcontainers", extras = ["postgres"], specifier = ">=4.15.0" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261122" },
 ]
+evals = [{ name = "deepeval", specifier = ">=4.3.7" }]
 
 [[package]]
 name = "referencing"
