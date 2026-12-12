@@ -4,7 +4,9 @@
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
         usuario usuarios-prueba usuarios lint format typecheck test test-int check \
-        eval-comparar eval-busqueda probar-llm agente grafo api ui clean
+        eval-comparar eval-busqueda probar-llm agente grafo api ui clean \
+        nube-bootstrap nube-base-plan nube-base-up nube-secretos nube-encender nube-apagar \
+        nube-check
 
 COMPOSE := docker compose
 
@@ -104,9 +106,32 @@ api: ## La API en local con recarga (http://localhost:8001/docs); para antes: do
 ui: ## Chainlit fuera de Docker para desarrollar, con recarga al editar (para antes: docker compose stop ui)
 	uv run chainlit run src/ui/chat.py -w
 
+## ---------- Nube (GCP) ----------
+
+nube-bootstrap: ## Una sola vez: APIs mínimas y el bucket del estado de OpenTofu
+	bash scripts/nube.sh bootstrap
+
+nube-base-plan: ## Muestra qué cambiaría en infra/base, sin aplicar nada
+	bash scripts/nube.sh base-plan
+
+nube-base-up: ## Aplica infra/base (red, Cloud SQL, buckets, secretos...); pide confirmación
+	bash scripts/nube.sh base-up
+
+nube-secretos: ## Sube las llaves del .env a Secret Manager (solo las que cambiaron)
+	bash scripts/nube.sh secretos
+
+nube-encender: ## Enciende Cloud SQL (se cobra por hora)
+	bash scripts/nube.sh encender
+
+nube-apagar: ## Apaga Cloud SQL y lo comprueba
+	bash scripts/nube.sh apagar
+
+nube-check: ## Falla si Cloud SQL quedó encendida
+	bash scripts/nube.sh check
+
 ## ---------- Ayuda ----------
 
 help: ## Muestra esta ayuda
 	@awk 'BEGIN {FS = ":.*## "} \
 		/^## / { sub(/^## /, ""); printf "\n\033[1m%s\033[0m\n", $$0; next } \
-		/^[a-zA-Z_-]+:.*## / { printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+		/^[a-zA-Z_-]+:.*## / { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)

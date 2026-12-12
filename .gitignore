@@ -17,3 +17,8 @@ data/**/*.pdf
 *.patch
 *.csv
 *:Zone.Identifier
+# OpenTofu: el estado vive en Cloud Storage; .terraform.lock.hcl sí se versiona
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
