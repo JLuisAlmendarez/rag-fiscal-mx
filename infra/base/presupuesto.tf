@@ -17,11 +17,12 @@ resource "google_billing_budget" "mensual" {
     }
   }
 
+  # En el orden en que los devuelve la API; en otro, cada plan mostraría un cambio falso.
   dynamic "threshold_rules" {
-    for_each = setproduct([0.5, 0.8], ["CURRENT_SPEND", "FORECASTED_SPEND"])
+    for_each = setproduct(["CURRENT_SPEND", "FORECASTED_SPEND"], [0.5, 0.8])
     content {
-      threshold_percent = threshold_rules.value[0]
-      spend_basis       = threshold_rules.value[1]
+      spend_basis       = threshold_rules.value[0]
+      threshold_percent = threshold_rules.value[1]
     }
   }
 
