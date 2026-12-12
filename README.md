@@ -1,5 +1,9 @@
 # rag-fiscal-mx
 
+> **Rama `gcp`:** la principal, donde se desarrolla el despliegue en servicios administrados
+> de GCP (Fase 5). La versión que corre completa con Docker Compose está en la rama
+> [`local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/local), y la original, en el tag [`v1.0-local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/v1.0-local).
+
 Agente de RAG sobre el derecho fiscal federal mexicano: el Código Fiscal de la Federación
 (CFF), la Ley del ISR (LISR), la Ley del IVA (LIVA), sus tres reglamentos y la Resolución
 Miscelánea Fiscal para 2026 (RMF). Contesta en español citando el artículo o la regla de
@@ -8,7 +12,7 @@ lo encontré" cuando la respuesta no está en esas siete normas.
 
 Estado: fases 0 (base), 1 (ingesta), 2 (búsqueda), 3 (agente e interfaz) y 4 (RMF)
 terminadas. La RMF es la publicada en el DOF el 28-12-2025, sin sus modificaciones
-posteriores. Lo siguiente es desplegar en una VM de GCP.
+posteriores. Sigue la Fase 5, servicios administrados de GCP; todavía no hay nada desplegado.
 
 ## Resultados
 
@@ -239,7 +243,7 @@ Para correr los de integración contra un Postgres vacío propio:
 
 CI (GitHub Actions) corre ruff, Pyright y los unit tests en cada push y PR, y después los de
 integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile. Para bloquear merges,
-active la protección de rama en `main` exigiendo el check `CI`.
+active la protección de rama en `gcp` y `local` exigiendo los checks de `CI`.
 
 ## Estructura
 
