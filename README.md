@@ -242,8 +242,7 @@ Para correr los de integración contra un Postgres vacío propio:
 (`tests/test_corpus.py`) se salta si los PDFs no están en `data/`.
 
 CI (GitHub Actions) corre ruff, Pyright y los unit tests en cada push y PR, y después los de
-integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile. Para bloquear merges,
-active la protección de rama en `gcp` y `local` exigiendo los checks de `CI`.
+integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile.
 
 ## Estructura
 
