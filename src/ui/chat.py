@@ -19,9 +19,11 @@ id va a la traza de Langfuse y a la tabla `consumo`.
 Entrada: usuario y contraseña (tabla `usuarios`; se crean con `make usuario`). Sin
 CHAINLIT_AUTH_SECRET en el entorno, Chainlit no arranca.
 
-Memoria: cada chat es un hilo del checkpointer de LangGraph (`thread_id` = la sesión de
-Chainlit). El agente recuerda las preguntas y respuestas de los últimos turnos
-(`MEMORIA_TURNOS`); se pierde al cerrar el chat o reiniciar el servidor.
+Memoria: cada chat es un hilo del checkpointer de LangGraph (`thread_id` = usuario y sesión
+de Chainlit), guardado en Postgres. El agente recuerda las preguntas y respuestas de los
+últimos turnos (`MEMORIA_TURNOS`); un chat nuevo empieza de cero.
+
+Conexiones: todos los chats comparten los agentes y el pool de `abrir_servicio`.
 
 Apariencia: tema blanco y negro en `public/` (theme.json, estilos.css, logos, avatar e
 íconos de los modelos) y la configuración en `.chainlit/config.toml`, los dos versionados.
@@ -31,6 +33,7 @@ paquete `app`.
 """
 
 import asyncio
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Literal, cast
@@ -39,16 +42,14 @@ import chainlit as cl
 from chainlit.data.base import BaseDataLayer
 
 from app.agente import (
-    ConfiguracionAgenteError,
     Estado,
     Grafo,
     InicioNodo,
-    conectar,
-    crear_agente,
+    Servicio,
+    abrir_servicio,
     estado_inicial,
     respuesta_final,
 )
-from app.busqueda import Conexion
 from app.config import get_settings
 from app.limites import Cuota, Gasto, registrar, revisar
 from app.llm import (
@@ -59,7 +60,6 @@ from app.llm import (
     Modelo,
     ResultadoHerramienta,
     Uso,
-    crear_llm,
     modelo_de,
     modelos_de_chat,
 )
@@ -73,6 +73,44 @@ MOTIVOS = {
     "limite_llamadas": "Se alcanzó el límite de búsquedas: respondió con lo encontrado.",
     "tope_gasto": "Se alcanzó el tope de gasto por pregunta: no se gastó más.",
 }
+
+
+# --- Proceso ------------------------------------------------------------------------
+
+
+class Proceso:
+    """El servicio compartido por todos los chats. Se abre al arrancar Chainlit, o con el
+    primer uso si `-w` recargó este archivo (la recarga no repite el arranque)."""
+
+    def __init__(self) -> None:
+        self._servicio: Servicio | None = None
+        self._pila = AsyncExitStack[bool | None]()
+        self._candado = asyncio.Lock()
+
+    async def servicio(self) -> Servicio:
+        async with self._candado:
+            if self._servicio is None:
+                self._servicio = await self._pila.enter_async_context(
+                    abrir_servicio(get_settings())
+                )
+            return self._servicio
+
+    async def cerrar(self) -> None:
+        self._servicio = None
+        await self._pila.aclose()
+
+
+proceso = Proceso()
+
+
+@cl.on_app_startup
+async def arrancar() -> None:
+    await proceso.servicio()
+
+
+@cl.on_app_shutdown
+async def apagar() -> None:
+    await proceso.cerrar()
 
 
 # --- Sesión -------------------------------------------------------------------------
@@ -92,16 +130,12 @@ def sin_historial() -> BaseDataLayer:
 @cl.password_auth_callback
 async def entrar(nombre: str, contrasena: str) -> cl.User | None:
     """Login de Chainlit: usuario y contraseña de la tabla `usuarios` (`make usuario`)."""
-
-    def verificar() -> cl.User | None:
-        with conectar(get_settings()) as conn:
-            usuario = autenticar(conn, nombre, contrasena)
-        if usuario is None:
-            return None
-        return cl.User(identifier=usuario.nombre, metadata={"rol": usuario.rol})
-
+    base = (await proceso.servicio()).base
     # scrypt tarda ~50 ms a propósito: en un hilo, para no detener a los demás chats.
-    return await asyncio.to_thread(verificar)
+    usuario = await asyncio.to_thread(autenticar, base, nombre, contrasena)
+    if usuario is None:
+        return None
+    return cl.User(identifier=usuario.nombre, metadata={"rol": usuario.rol})
 
 
 @cl.set_chat_profiles
@@ -156,24 +190,15 @@ def _modelo_elegido() -> Modelo:
 
 @cl.on_chat_start
 async def inicio() -> None:
-    settings = get_settings()
-    try:
-        modelo = _modelo_elegido()
-        conn = await cl.make_async(conectar)(settings)
-        grafo = crear_agente(settings, conn, crear_llm(settings, modelo.id), memoria=True)
-    except (ConfiguracionAgenteError, LLMError) as e:
-        await cl.Message(content=f"No pude iniciar el agente: {e}").send()
+    servicio = await proceso.servicio()
+    modelo = _modelo_elegido()
+    grafo = servicio.agentes.get(modelo.id)
+    if grafo is None:
+        motivo = servicio.no_disponibles.get(modelo.id, "el modelo no está configurado")
+        await cl.Message(content=f"No pude iniciar el agente: {motivo}").send()
         return
-    cl.user_session.set("conn", conn)
     cl.user_session.set("grafo", grafo)
     cl.user_session.set("modelo", modelo)
-
-
-@cl.on_chat_end
-async def fin() -> None:
-    conn = cast("Conexion | None", cl.user_session.get("conn"))
-    if conn is not None:
-        conn.close()
 
 
 # --- Una pregunta -------------------------------------------------------------------
@@ -189,7 +214,6 @@ async def pregunta(mensaje: cl.Message) -> None:
     pantalla = Pantalla()
     inicio_pregunta = perf_counter()
     final = estado_inicial(mensaje.content)
-    sesion = cl.context.session.id
     settings = get_settings()
     observador = crear_observador(settings)
     # La persona que entró (su nombre es el user_id de Langfuse). USUARIO_LOCAL solo queda
@@ -198,24 +222,26 @@ async def pregunta(mensaje: cl.Message) -> None:
     usuario = usuario_cl.identifier if usuario_cl else settings.usuario_local
     metadatos = cast("dict[str, object]", usuario_cl.metadata) if usuario_cl else {}
     rol = str(metadatos.get("rol", "usuario")) if usuario_cl else "admin"
-    conn = cast("Conexion", cl.user_session.get("conn"))
+    # Como en la API, el hilo lleva el nombre del usuario: las dos guardan en la misma tabla.
+    hilo = f"{usuario}:{cl.context.session.id}"
+    base = (await proceso.servicio()).base
     cuota = Cuota(settings.limite_preguntas_hora, settings.limite_usd_dia, settings.zona_horaria)
     # Antes de llamar al modelo: una pregunta rechazada no cuesta nada.
-    if aviso := await asyncio.to_thread(revisar, conn, usuario, rol, cuota):
+    if aviso := await asyncio.to_thread(revisar, base, usuario, rol, cuota):
         await cl.Message(content=aviso).send()
         return
     try:
         # Una traza de Langfuse por pregunta; la sesión agrupa las del mismo chat.
         with observador.pregunta(
             mensaje.content,
-            sesion=sesion,
+            sesion=hilo,
             usuario=usuario,
             etiquetas=["chainlit"],
             modelo=modelo.id,
         ) as raiz:
             flujo = grafo.astream(  # pyright: ignore[reportUnknownMemberType]
                 final,
-                {"configurable": {"thread_id": sesion}},
+                {"configurable": {"thread_id": hilo}},
                 stream_mode=["custom", "updates", "values"],
                 # Se guarda el estado solo al terminar la pregunta: no hace falta un
                 # checkpoint por paso, y si la pregunta falla a medias no queda en el historial.
@@ -244,7 +270,7 @@ async def pregunta(mensaje: cl.Message) -> None:
     finally:
         # Cuenta para los límites aunque haya fallado a medias: lo gastado, gastado está.
         await asyncio.to_thread(
-            registrar, conn, usuario, Gasto(modelo.id, final["costo_usd"], final["llamadas"])
+            registrar, base, usuario, Gasto(modelo.id, final["costo_usd"], final["llamadas"])
         )
     await pantalla.terminar(final, perf_counter() - inicio_pregunta, modelo.nombre)
 

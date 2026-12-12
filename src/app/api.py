@@ -10,6 +10,7 @@
   respondió. Un modelo sin llave en `.env` responde 503.
 - Memoria: la respuesta trae `conversacion`; mandarla en la siguiente pregunta continúa el
   hilo. Cada hilo es del usuario que lo abrió: otro usuario con el mismo id abre uno nuevo.
+  Se guarda en Postgres y se borra a los 30 días sin preguntas (`CONVERSACIONES_DIAS`).
   Los agentes de todos los modelos comparten la memoria: si una conversación cambia de
   modelo, el nuevo recibe las preguntas y respuestas anteriores (no el razonamiento).
 - Respuesta: el texto, los artículos que leyó el agente, llamadas, costo y latencia.
@@ -30,13 +31,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field, field_validator
 
-from app.agente import Estado, Grafo, crear_memoria, estado_inicial, respuesta_final
-from app.agente.fabrica import articulos_leidos, conectar, crear_agente
-from app.busqueda import Conexion
+from app.agente import Estado, Grafo, abrir_servicio, estado_inicial, respuesta_final
+from app.agente.fabrica import articulos_leidos
 from app.config import get_settings
 from app.limites import Cuota, Gasto, registrar, revisar
-from app.llm import ConfiguracionLLMError, LLMError, crear_llm, modelos_de_chat
+from app.llm import ConfiguracionLLMError, LLMError, modelos_de_chat
 from app.observabilidad import Observador, crear_observador
+from app.postgres import Consultas
 from app.usuarios import Usuario, autenticar
 
 # --- Lo que la API necesita del exterior (inyectable en los tests) -----------------
@@ -53,7 +54,7 @@ class Cuentas(Protocol):
 class CuentasPostgres:
     """Usuarios, límites y consumo en las tablas de la app (las mismas de Chainlit)."""
 
-    conn: Conexion
+    conn: Consultas
     cuota: Cuota
 
     def autenticar(self, nombre: str, contrasena: str) -> Usuario | None:
@@ -155,25 +156,16 @@ def crear_app(contexto: Contexto | None = None) -> FastAPI:
             yield
             return
         settings = get_settings()
-        with conectar(settings) as conn:
+        async with abrir_servicio(settings) as servicio:
             cuota = Cuota(
                 settings.limite_preguntas_hora, settings.limite_usd_dia, settings.zona_horaria
             )
-            memoria = crear_memoria()  # una para todos: la conversación sobrevive al modelo
-            agentes: dict[str, Grafo] = {}
-            no_disponibles: dict[str, str] = {}
-            for m in modelos_de_chat():
-                try:
-                    llm = crear_llm(settings, m.id)
-                    agentes[m.id] = crear_agente(settings, conn, llm, memoria=memoria)
-                except ConfiguracionLLMError as e:  # p. ej., sin OPENAI_API_KEY
-                    no_disponibles[m.id] = str(e)
             app.state.contexto = Contexto(
-                agentes=agentes,
-                cuentas=CuentasPostgres(conn, cuota),
+                agentes=servicio.agentes,
+                cuentas=CuentasPostgres(servicio.base, cuota),
                 observador=crear_observador(settings),
                 por_omision=settings.anthropic_model,
-                no_disponibles=no_disponibles,
+                no_disponibles=servicio.no_disponibles,
             )
             yield
             app.state.contexto.observador.vaciar()

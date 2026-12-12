@@ -8,6 +8,7 @@ import psycopg
 import voyageai
 
 from app.ingest.chunks import texto_para_embedding
+from app.postgres import Consultas
 
 type Conexion = psycopg.Connection[tuple[object, ...]]
 
@@ -47,7 +48,7 @@ def vector_sql(v: Sequence[float]) -> str:
     return "[" + ",".join(map(str, v)) + "]"
 
 
-def buscar_vector(conn: Conexion, vector: Sequence[float], k: int = 5) -> list[Resultado]:
+def buscar_vector(conn: Consultas, vector: Sequence[float], k: int = 5) -> list[Resultado]:
     """Los k chunks vigentes más parecidos al vector de la consulta, del más al menos."""
     filas = conn.execute(_VECTORIAL, {"v": vector_sql(vector), "k": k}).fetchall()
     return [

@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 .PHONY: help install env up down restart ps logs migrate db ingest \
-        usuario usuarios-prueba usuarios lint format typecheck test test-int check \
+        usuario usuario-hash usuarios-prueba usuarios lint format typecheck test test-int check \
         eval-comparar eval-busqueda probar-llm agente grafo api ui clean \
         nube-bootstrap nube-base-plan nube-base-up nube-secretos nube-encender nube-apagar \
         nube-check
@@ -43,6 +43,9 @@ ingest: ## Ingesta los PDFs y embebe lo nuevo (ARGS="--sin-embeddings", "--solo 
 
 usuario: ## Crea un usuario de Chainlit o cambia su contraseña: make usuario U=jluis ROL=admin
 	uv run python -m app.usuarios crear $(U) --rol $(or $(ROL),usuario)
+
+usuario-hash: ## Pide una contraseña e imprime su hash, para crear el usuario en la nube
+	@uv run python -m app.usuarios hash
 
 usuarios-prueba: ## Crea ana, beto y carla con la contraseña genérica «prueba-123»
 	uv run python -m app.usuarios prueba

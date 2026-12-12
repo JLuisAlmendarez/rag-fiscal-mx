@@ -1,6 +1,12 @@
 """El agente: grafo de LangGraph sobre la capa `llm/` y las herramientas de `tools/`."""
 
-from app.agente.fabrica import ConfiguracionAgenteError, conectar, crear_agente
+from app.agente.fabrica import (
+    ConfiguracionAgenteError,
+    Servicio,
+    abrir_servicio,
+    conectar,
+    crear_agente,
+)
 from app.agente.grafo import (
     Estado,
     Grafo,
@@ -21,6 +27,8 @@ __all__ = [
     "Grafo",
     "InicioNodo",
     "Limites",
+    "Servicio",
+    "abrir_servicio",
     "conectar",
     "construir_grafo",
     "crear_agente",

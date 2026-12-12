@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from app.busqueda import Conexion
+from app.postgres import Consultas
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ class Cuota:
 
 
 def revisar(
-    conn: Conexion, usuario: str, rol: str, cuota: Cuota, ahora: datetime | None = None
+    conn: Consultas, usuario: str, rol: str, cuota: Cuota, ahora: datetime | None = None
 ) -> str | None:
     """None si puede preguntar; si no, el mensaje para el usuario con cuándo podrá volver."""
     if rol == "admin":
@@ -75,7 +75,7 @@ class Gasto:
     llamadas: int = 0
 
 
-def registrar(conn: Conexion, usuario: str, gasto: Gasto, cuando: datetime | None = None) -> None:
+def registrar(conn: Consultas, usuario: str, gasto: Gasto, cuando: datetime | None = None) -> None:
     """Guarda una pregunta respondida (o que falló a medias, con lo que alcanzó a gastar)."""
     conn.execute(
         "INSERT INTO consumo (usuario, costo_usd, llamadas, modelo, creado_en) "

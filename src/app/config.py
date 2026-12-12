@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     # Base de datos de la aplicación (Postgres + pgvector)
     database_url: str = "postgresql://rag:rag@localhost:5433/rag"
+    # Tope de conexiones por proceso (Chainlit o la API), sumando consultas y memoria.
+    db_conexiones: int = Field(default=5, ge=2)
 
     # Capa LLM. Los modelos disponibles están en app/llm/modelos.py; el proveedor se deduce
     # del modelo. Solo hace falta la llave del proveedor de los modelos que se usen.
@@ -51,6 +53,8 @@ class Settings(BaseSettings):
     tope_pregunta_usd: float = 0.05
     # Turnos anteriores (pregunta + respuesta final) que recuerda el chat de Chainlit.
     memoria_turnos: int = 6
+    # Una conversación se borra a los tantos días de su última pregunta.
+    conversaciones_dias: int = Field(default=30, ge=1)
     # Usuario de las trazas de la terminal (en Chainlit es quien inicia sesión).
     usuario_local: str = "local"
     # Rate limiting de Chainlit para el rol `usuario` (`admin` no tiene límites).

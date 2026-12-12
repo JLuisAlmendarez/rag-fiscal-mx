@@ -8,6 +8,7 @@ import pytest
 from app.busqueda import Conexion
 from app.usuarios import (
     CONTRASENA_PRUEBA,
+    MAX_FALLOS,
     USUARIOS_PRUEBA,
     Usuario,
     UsuarioError,
@@ -16,8 +17,11 @@ from app.usuarios import (
     coincide,
     crear_usuarios_prueba,
     guardar,
+    guardar_hash,
     listar,
-    validar,
+    main,
+    validar_contrasena,
+    validar_cuenta,
 )
 
 # --- Hash ---------------------------------------------------------------------------
@@ -42,22 +46,39 @@ def test_un_hash_raro_no_deja_entrar(guardado: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("nombre", "contrasena", "rol"),
+    ("nombre", "rol"),
     [
-        ("Jluis", "larga-larga", "usuario"),  # mayúsculas
-        ("j", "larga-larga", "usuario"),  # muy corto
-        ("juan perez", "larga-larga", "usuario"),  # espacio
-        ("jluis", "corta", "usuario"),
-        ("jluis", "larga-larga", "jefe"),
+        ("Jluis", "usuario"),  # mayúsculas
+        ("j", "usuario"),  # muy corto
+        ("juan perez", "usuario"),  # espacio
+        ("jluis", "jefe"),
     ],
 )
-def test_validar_rechaza(nombre: str, contrasena: str, rol: str) -> None:
+def test_validar_rechaza(nombre: str, rol: str) -> None:
     with pytest.raises(UsuarioError):
-        validar(nombre, contrasena, rol)
+        validar_cuenta(nombre, rol)
 
 
 def test_validar_acepta() -> None:
-    validar("j.luis_2", "larga-larga", "admin")
+    validar_cuenta("j.luis_2", "admin")
+    validar_contrasena("larga-larga")
+    with pytest.raises(UsuarioError):
+        validar_contrasena("corta")
+
+
+def test_hash_por_terminal_sin_base(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def teclear(_: str) -> str:
+        return "contraseña-buena"
+
+    def conectar(*_: object, **__: object) -> None:
+        pytest.fail("no debe conectarse")
+
+    monkeypatch.setattr("getpass.getpass", teclear)
+    monkeypatch.setattr("psycopg.connect", conectar)
+    assert main(["hash"]) == 0
+    assert coincide("contraseña-buena", capsys.readouterr().out.strip())
 
 
 # --- Contra Postgres ----------------------------------------------------------------
@@ -108,3 +129,63 @@ def test_usuarios_de_prueba(conn: Conexion) -> None:
     nombres = {n for n, _, _ in listar(conn)}
     assert set(USUARIOS_PRUEBA) <= nombres
     assert all(autenticar(conn, n, CONTRASENA_PRUEBA) for n in USUARIOS_PRUEBA)
+
+
+@pytest.mark.integration
+def test_alta_con_el_hash(conn: Conexion) -> None:
+    guardar_hash(conn, "jluis", cifrar("contraseña-buena"), "admin")
+    assert autenticar(conn, "jluis", "contraseña-buena") == Usuario("jluis", "admin")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("malo", ["contraseña-en-claro", "scrypt$1$1$1$aa$bb", ""])
+def test_un_hash_ajeno_no_se_guarda(conn: Conexion, malo: str) -> None:
+    with pytest.raises(UsuarioError):
+        guardar_hash(conn, "jluis", malo)
+
+
+# --- Intentos fallidos ---------------------------------------------------------------
+
+
+def _fallar(conn: Conexion, veces: int) -> None:
+    for _ in range(veces):
+        assert autenticar(conn, "ana", "contraseña-mala") is None
+
+
+@pytest.mark.integration
+def test_cinco_fallos_bloquean_aunque_luego_acierte(conn: Conexion) -> None:
+    guardar(conn, "ana", "contraseña-buena")
+    guardar(conn, "beto", "contraseña-buena")
+    _fallar(conn, MAX_FALLOS)
+    assert autenticar(conn, "ana", "contraseña-buena") is None
+    assert autenticar(conn, "beto", "contraseña-buena") is not None  # solo se bloquea ana
+
+
+@pytest.mark.integration
+def test_entrar_bien_reinicia_la_cuenta(conn: Conexion) -> None:
+    guardar(conn, "ana", "contraseña-buena")
+    for _ in range(2):
+        _fallar(conn, MAX_FALLOS - 1)
+        assert autenticar(conn, "ana", "contraseña-buena") is not None
+
+
+@pytest.mark.integration
+def test_el_bloqueo_vence_y_no_se_alarga(conn: Conexion) -> None:
+    guardar(conn, "ana", "contraseña-buena")
+    _fallar(conn, MAX_FALLOS)
+    hasta = conn.execute("SELECT bloqueado_hasta FROM usuarios WHERE nombre = 'ana'").fetchone()
+    _fallar(conn, 3)
+    assert (
+        hasta
+        == conn.execute("SELECT bloqueado_hasta FROM usuarios WHERE nombre = 'ana'").fetchone()
+    )
+    conn.execute("UPDATE usuarios SET bloqueado_hasta = now() - interval '1 second'")
+    assert autenticar(conn, "ana", "contraseña-buena") is not None
+
+
+@pytest.mark.integration
+def test_cambiar_la_contrasena_desbloquea(conn: Conexion) -> None:
+    guardar(conn, "ana", "contraseña-buena")
+    _fallar(conn, MAX_FALLOS)
+    guardar(conn, "ana", "contraseña-nueva")
+    assert autenticar(conn, "ana", "contraseña-nueva") is not None

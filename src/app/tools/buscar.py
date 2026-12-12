@@ -11,8 +11,9 @@ from typing import Protocol
 
 import voyageai.error
 
-from app.busqueda import Conexion, Reordenador, Resultado, buscar_vector
+from app.busqueda import Reordenador, Resultado, buscar_vector
 from app.llm import Herramienta
+from app.postgres import Consultas
 from app.tools.base import HerramientaError
 
 HERRAMIENTA = Herramienta(
@@ -45,7 +46,7 @@ class Buscador:
 
     def __init__(
         self,
-        conn: Conexion,
+        conn: Consultas,
         embedder: EmbedderConsulta,
         reranker: Reordenador,
         candidatos: int = 30,

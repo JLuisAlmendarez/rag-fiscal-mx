@@ -18,10 +18,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import LiteralString
 
-from app.busqueda import Conexion
 from app.ingest.articulos import normalizar_articulo
 from app.ingest.chunks import estimar_tokens
 from app.llm import Herramienta
+from app.postgres import Consultas
 from app.tools.base import Ejecutor, HerramientaError
 
 LEYES = ("CFF", "LISR", "LIVA")
@@ -156,7 +156,7 @@ def orden_natural(articulo: str) -> tuple[int, str]:
 class Normas:
     """Ejecuta las cuatro herramientas sobre una conexión a Postgres."""
 
-    def __init__(self, conn: Conexion, presupuesto_tokens: int = 6000) -> None:
+    def __init__(self, conn: Consultas, presupuesto_tokens: int = 6000) -> None:
         self._conn = conn
         self._presupuesto = presupuesto_tokens
 
