@@ -1,81 +1,110 @@
 # rag-fiscal-mx
 
-> **Rama `gcp`:** la principal, donde se desarrolla el despliegue en servicios administrados
-> de GCP (Fase 5). La versión que corre completa con Docker Compose está en la rama
-> [`local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/local), y la original, en el tag [`v1.0-local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/v1.0-local).
+Agente de RAG sobre el derecho fiscal federal mexicano, desplegado en Google Cloud. Contesta
+en español citando el artículo o la regla de cada dato, distingue lo que dice la ley de lo
+que agregan el reglamento y la RMF, y dice "no lo encontré" cuando la respuesta no está en
+sus fuentes: el Código Fiscal de la Federación (CFF), la Ley del ISR (LISR), la Ley del IVA
+(LIVA), sus tres reglamentos y la Resolución Miscelánea Fiscal para 2026 (RMF).
 
-Agente de RAG sobre el derecho fiscal federal mexicano: el Código Fiscal de la Federación
-(CFF), la Ley del ISR (LISR), la Ley del IVA (LIVA), sus tres reglamentos y la Resolución
-Miscelánea Fiscal para 2026 (RMF). Contesta en español citando el artículo o la regla de
-cada dato, distingue lo que dice la ley de lo que agregan el reglamento y la RMF, y dice "no
-lo encontré" cuando la respuesta no está en esas siete normas.
+<p align="center">
+  <img src="docs/img/chat.png" width="640" alt="El chat responde qué parte del aguinaldo está exenta del ISR, cita LISR 93 y RLISR 151, y muestra cada paso del agente con su tiempo y su costo">
+</p>
 
-Estado: fases 0 (base), 1 (ingesta), 2 (búsqueda), 3 (agente e interfaz) y 4 (RMF)
-terminadas. La RMF es la publicada en el DOF el 28-12-2025, sin sus modificaciones
-posteriores. Sigue la Fase 5, servicios administrados de GCP; todavía no hay nada desplegado.
+<p align="center"><em>El chat en Cloud Run: la respuesta con sus artículos, y debajo cada paso del agente.</em></p>
 
-## Resultados
+> **Ramas.** `gcp` (esta) es la principal: la versión en la nube. La que corre completa con
+> Docker Compose está en [`local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/local),
+> y la original, en el tag [`v1.0-local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/v1.0-local).
 
-Golden set de 35 preguntas verificables (30 de leyes y reglamentos y 5 de la RMF), con
-Claude Haiku 5.5 como modelo del agente. Corrida del 2026-12-07, ya con la RMF cargada.
+## Resultados en la nube
 
-| Criterio de éxito | Umbral | Agente |
+Golden set de 35 preguntas verificables, corrido el 2026-12-12 como job de Cloud Run contra
+Cloud SQL, con Claude Haiku 5.5 como modelo del agente. Pasó todos los criterios que se
+midieron en esa corrida.
+
+| Criterio de éxito | Umbral | Nube |
 |---|---|---|
+| **Aciertos** (valor esperado en la respuesta) | — | **33/35 (94%)** |
 | Jerarquía ley / reglamento* (aproximada) | 100% | 11/11 |
 | Fuera de alcance* ("no lo encontré") | 100% | 5/5 |
 | Premisa falsa corregida* | 100% | 5/5 |
 | Disclaimer presente* | 100% | 35/35 |
 | Hit: encontró el artículo clave | ≥ 85% | 30/30 |
+| Herramientas esperadas usadas | ≥ 80% | 84% |
+| Llamadas a herramientas | ≤ 3 de promedio | 1.9 |
+| Latencia p95 | < 20 s | 9.2 s |
+| Errores | — | 0 |
+| Costo de la corrida | tope de 0.50 USD | 0.059 USD |
 | Faithfulness (DeepEval)† | ≥ 0.85 | 0.98 |
 | Answer relevancy (DeepEval)† | ≥ 0.80 | 0.95 |
-| Herramientas esperadas usadas | ≥ 80% | 84% |
-| Llamadas a herramientas | ≤ 3 de promedio | 1.8 |
-| Latencia p95 | < 20 s | 8.1 s |
 
-\* No negociables. † Medidas antes de la RMF, sobre 25 casos con Haiku de juez.
+\* No negociables. † Medidas en local y antes de cargar la RMF, sobre 25 casos con Haiku de
+juez; falta repetirlas en la nube.
 
-Aciertos: 33/35, y los 5 de la RMF responden bien. Las dos fallas (G09 y G33) son de
-formato: la respuesta dice "Sí" y cita bien, pero el bloque JSON que se califica no trae el
-sí; el formato de evaluación ya lo pide. Los 1,419 chunks de la RMF no le quitaron lugar a
-la ley: todos los grupos anteriores siguen con hit completo. La corrida costó 0.056 USD.
+| Grupo de preguntas | Aciertos | Hit |
+|---|---|---|
+| Brecha de vocabulario | 5/5 | 5/5 |
+| Puente ley-reglamento | 5/5 | 5/5 |
+| Ambiguas | 5/5 | 5/5 |
+| Por número de artículo | 4/5 | 5/5 |
+| Fuera de alcance | 5/5 | no aplica |
+| Premisa falsa | 5/5 | 5/5 |
+| RMF | 4/5 | 5/5 |
 
-El agente contra un RAG de una sola llamada (las 30 preguntas de antes de la RMF, en una
-corrida anterior del mismo día):
+En las dos fallas (G16 y G33) el agente encontró el artículo y la respuesta trae el dato; lo
+que falló es el bloque JSON que se califica, que no lo incluyó. La corrida local anterior
+también dio 33/35, con un p95 de 8.1 s.
 
-| | rag_rerank | agente |
+**¿Vale la pena un agente?** Contra un RAG de una sola llamada, en local y con las 30
+preguntas de antes de la RMF:
+
+| | RAG con reranker | Agente |
 |---|---|---|
 | Aciertos (valor esperado en la respuesta) | 25/30 | **29/30** |
 | Hit | 23/25 | **25/25** |
 | Costo por pregunta | ~0.001 USD | ~0.002 USD |
 
-Los tres modos con juez, en una muestra de 5 casos (G01, G04, G13, G18 y G27):
-
-| | rag_vector | rag_rerank | agente |
-|---|---|---|---|
-| Aciertos | 2/5 | 4/5 | **5/5** |
-| Hit | 3/5 | 4/5 | **5/5** |
-| Faithfulness | 0.93 | 0.97 | **1.00** |
-| Answer relevancy | 0.91 | 0.87 | 0.89 |
-
-Cada paso acierta más y se apega más a lo que leyó. Solo el agente encuentra un artículo
-derogado (G18): lo pide por número en lugar de buscarlo por parecido.
+El agente también encuentra un artículo derogado que la búsqueda no trae, porque lo pide por
+número en lugar de buscarlo por parecido.
 
 ## Arquitectura
 
 ```mermaid
 flowchart LR
-    U[Usuario] --> CL[Chainlit :8000<br/>login y límites]
-    P[Otro programa] --> API[FastAPI :8001<br/>POST /query]
-    CL --> G[Agente<br/>LangGraph]
-    API --> G
-    G <--> C[Claude Haiku 5.5<br/>o GPT-6 Luna]
-    G --> T[Herramientas]
-    T --> V[Voyage<br/>embeddings y rerank]
-    T --> PG[(Postgres + pgvector<br/>chunks y grafo de referencias)]
-    G -. trazas .-> LF[Langfuse]
+    U[Usuario] -->|login de la app| CL
+    P[Otro programa] -->|IAM + usuario| API
+    subgraph GCP[Google Cloud · us-central1]
+        subgraph RUN[Cloud Run]
+            CL[rag-chainlit<br/>chat]
+            API[rag-api<br/>FastAPI]
+            J[Jobs<br/>migrar · ingesta<br/>usuarios · evals]
+        end
+        SQL[(Cloud SQL<br/>Postgres 17 + pgvector<br/>solo IP privada)]
+        SM[Secret Manager]
+        GCS[Cloud Storage<br/>PDFs y resultados]
+        CL & API & J -->|red privada| SQL
+        SM -.-> RUN
+        GCS <--> J
+    end
+    RUN --> LLM[Claude Haiku 5.5<br/>o GPT-6 Luna]
+    RUN --> V[Voyage<br/>embeddings y rerank]
+    RUN -. trazas .-> LF[Langfuse Cloud]
 ```
 
-El agente es un grafo de LangGraph, sin LangChain:
+![Cloud Run con los dos servicios y los cuatro jobs activos](docs/img/cloud-run.png)
+
+| Decisión | Por qué |
+|---|---|
+| Base sin IP pública | No se alcanza desde internet, y apagada no cobra una IP. Toda su administración pasa por jobs |
+| Servicios de 0 a 1 instancia | Sin uso no cuestan. El máximo de 1 mantiene el tope de conexiones a la base, que es por instancia |
+| Base que se enciende y se apaga | Es lo único que cobra por hora. Entre sesiones solo se paga el disco |
+| OpenTofu en dos stacks | `infra/base` (red, base, secretos) casi no cambia; `infra/app` (servicios y jobs) cambia con cada versión |
+| Imagen etiquetada con el commit | Se construye desde git, no desde la carpeta, y volver atrás es desplegar otro commit |
+| Chats en memoria | Las conversaciones no se guardan en la base; se pierden al cerrar el chat o al reiniciar el servicio |
+
+### El agente
+
+Un grafo de LangGraph, sin LangChain:
 
 ```mermaid
 flowchart TD
@@ -88,8 +117,6 @@ flowchart TD
     CE --> F
 ```
 
-Herramientas:
-
 | Herramienta | Qué hace |
 |---|---|
 | `buscar` | Por tema: los 30 más parecidos del vector, reordenados por `rerank-3`, se queda con 5 |
@@ -98,170 +125,175 @@ Herramientas:
 | `reglas_de` | De un artículo de ley o reglamento, las reglas de la RMF que lo desarrollan |
 | `ley_de` | De un artículo de reglamento o una regla, lo que cita como fundamento |
 
-Las tres últimas recorren la tabla `referencias`: un grafo de citas entre artículos que se
-extrae en la ingesta, del texto en leyes y reglamentos y del fundamento (la línea en
-cursiva al final de cada regla) en la RMF. Límites por pregunta: 5 llamadas a herramientas
-y 0.05 USD.
+Las tres últimas recorren un grafo de citas entre artículos que se extrae en la ingesta: del
+texto en leyes y reglamentos, y del fundamento de cada regla en la RMF. Límites por pregunta:
+5 llamadas a herramientas y 0.05 USD.
 
-Decisiones principales (el detalle está en el doc de arquitectura):
-
-- **Capa `llm/` propia:** `chat()` y `chat_stream()` asíncronos, caché de prompt y costo en
-  dólares por llamada, con adaptadores para Anthropic (Claude) y OpenAI (API de Responses).
-  Un catálogo de modelos es la única fuente de qué modelos hay; el agente, las evals y el
-  juez de DeepEval la usan.
-- **RMF por regla:** un lector propio corta el PDF del DOF por su formato (negritas,
-  cursivas y márgenes), y las aristas salen del fundamento de cada regla. Es la versión del
+- **Dos modelos a elegir:** Claude Haiku 5.5 y GPT-6 Luna, a través de una capa `llm/` propia
+  con caché de prompt y costo por llamada. En el chat se elige arriba; en la API, con `modelo`.
+- **RMF por regla:** un lector propio corta el PDF del DOF por su formato. Es la versión del
   28-12-2025, sin modificaciones ni anexos; el agente lo avisa cuando cita una regla.
-- **Memoria por chat** con el checkpointer de LangGraph, en RAM: las conversaciones no se
-  guardan en la base. Recuerda pregunta y respuesta de los últimos 6 turnos, sin los
+- **Memoria por chat:** recuerda pregunta y respuesta de los últimos 6 turnos, sin los
   resultados de herramientas, para que el costo no crezca con cada turno.
-- **Conexiones con tope:** Chainlit y la API usan cada una un máximo de 5 (`DB_CONEXIONES`),
-  compartidas por todos los chats. Se prestan por consulta, no por pregunta.
-- **Langfuse autohospedado** en lugar de LangSmith: las preguntas pueden traer RFC o montos,
-  y no salen de la máquina. RFC, CURP, correos, teléfonos, CLABE y tarjetas se enmascaran
-  antes de llegar a Langfuse.
-- **Usuarios en Postgres** con scrypt (biblioteca estándar), compartidos por Chainlit y la
-  API, con límites de preguntas por hora y gasto por día para el rol `usuario`. Cinco
-  contraseñas equivocadas seguidas bloquean la cuenta 15 minutos.
 
-## Requisitos
-
-- [uv](https://docs.astral.sh/uv/) y Python 3.13
-- Docker con Compose v2 (Langfuse pide unos 4 GB de RAM libres)
-- Llaves de Anthropic y de Voyage (la de Voyage se crea en MongoDB Atlas); la de OpenAI,
-  solo para usar GPT-6 Luna
-
-## Arranque local
+## Una sesión en la nube
 
 ```bash
-make install    # dependencias + hook de pre-commit
-make env        # crea .env con secretos aleatorios; luego pega ANTHROPIC_API_KEY,
-                # VOYAGE_API_KEY y, si usará Luna, OPENAI_API_KEY
-make up         # Postgres, Chainlit, la API y Langfuse
-make migrate    # aplica migrations/
-make ingest     # PDFs → chunks, vectores (Voyage) y aristas en Postgres
-make usuario U=jluis ROL=admin   # su usuario (pide la contraseña)
-make usuarios-prueba            # ana, beto y carla, con la contraseña «prueba-123»
+make nube-encender                    # enciende Cloud SQL; tarda de 10 a 13 minutos
+make nube-usuario U=jluis ROL=admin   # la primera vez: crea su usuario
+make nube-evals ARGS="--modos agente" # opcional: el golden set, ~0.06 USD y ~6 minutos
+make nube-apagar                      # al terminar; ~1 minuto, y comprueba que quedó apagada
 ```
 
-La ingesta espera los PDFs de diputados.gob.mx con estos nombres:
-`data/leyes/{CFF,LISR,LIVA}.pdf` y `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf`, más la RMF del
-DOF (28-12-2025) en `data/rmf/RMF_2026.pdf`. Correrla otra vez sin cambios no gasta tokens;
-las opciones van en `ARGS` (`make ingest ARGS="--sin-embeddings"`, `--solo RMF`,
-`--reembeber`, `--sin-tope`).
+El chat es la URL de `rag-chainlit` en Cloud Run. Con la base apagada la página abre, pero no
+deja entrar ni preguntar.
 
-`make` sin argumentos lista todos los comandos.
+![La instancia de Cloud SQL encendida, con 222 MB de 10 GB en uso](docs/img/cloud-sql.png)
 
-## Uso
+### Trazas
+
+Cada pregunta deja una traza en Langfuse Cloud con sus pasos, tiempo y costo, agrupada por
+chat y por usuario. Las de las evals llevan su propia etiqueta.
+
+![Lista de trazas en Langfuse: una por pregunta, con su entrada y su salida](docs/img/langfuse.png)
+
+*Casi todas son de las evals. Las dos de arriba no tienen respuesta porque se hicieron con la
+base apagada.*
+
+## Desplegar desde cero
+
+Hace falta un proyecto de GCP con facturación, [uv](https://docs.astral.sh/uv/), Docker,
+`gcloud` y [OpenTofu](https://opentofu.org/), además de llaves de Anthropic, OpenAI, Voyage y
+Langfuse Cloud.
+
+```bash
+gcloud auth login && gcloud auth application-default login
+make install env      # dependencias y .env; luego llene ahí las llaves y las variables NUBE_*
+make nube-bootstrap   # APIs mínimas y el bucket del estado de OpenTofu
+make nube-base-up     # red, Cloud SQL, buckets, secretos y presupuesto; pide confirmación
+make nube-secretos    # sube las llaves del .env a Secret Manager
+make nube-imagen      # construye las imágenes del commit actual y las sube
+make nube-app-up      # despliega los servicios y los jobs; pide confirmación
+make nube-datos       # sube los PDFs al bucket
+make nube-migrar      # crea las tablas
+make nube-ingesta     # PDFs → chunks, vectores y referencias
+```
+
+Los PDFs no se versionan. Se esperan en `data/leyes/{CFF,LISR,LIVA}.pdf`,
+`data/reglamentos/{RCFF,RLISR,RLIVA}.pdf` (de diputados.gob.mx) y `data/rmf/RMF_2026.pdf` (del
+DOF, 28-12-2025). Repetir la ingesta sin cambios no gasta tokens.
+
+Para una versión nueva bastan `make nube-imagen` y `make nube-app-up`; para volver a una
+anterior, `make nube-app-up TAG=<commit>`. Una llave cambiada en Secret Manager se lee al
+arrancar una instancia nueva.
+
+## Seguridad
+
+- **Una cuenta de servicio por pieza**, sin llaves descargables ni roles a nivel de proyecto.
+  Cada una lee solo los secretos que tiene asignados.
+- **Los secretos no pasan por OpenTofu:** las llaves externas se suben directo a Secret
+  Manager, y la contraseña de la base es efímera y no queda en el plan ni en el estado.
+- **La API pide dos cosas:** permiso de IAM para llegar a ella, y usuario y contraseña.
+- **Usuarios con scrypt.** Cinco contraseñas equivocadas seguidas bloquean la cuenta 15
+  minutos. Al crear un usuario, a la nube solo viaja el hash.
+- **Datos personales:** RFC, CURP, correos, teléfonos, CLABE y tarjetas se enmascaran antes
+  de llegar a Langfuse.
+- **Límites del rol `usuario`:** 20 preguntas por hora y 0.10 USD por día. Una pregunta
+  rechazada no llama al modelo.
+
+## Costos
+
+| | Costo | Tiempo |
+|---|---|---|
+| Una pregunta al agente | ~0.002 USD | ~6 s |
+| Golden set en la nube (35 preguntas) | ~0.06 USD | ~6 min |
+| Cloud SQL encendida (`db-f1-micro`) | ~0.01 USD por hora | |
+| Cloud SQL apagada | solo el disco de 10 GB | |
+| Cloud Run sin uso | 0 | |
+
+Son estimados, salvo las evals, que se midieron. Cada corrida de evals tiene un tope de 0.50
+USD que la detiene antes de pasarse, y un presupuesto mensual de 180 MXN avisa por correo al
+50% y al 80%, tanto del gasto real como del proyectado. Avisa, pero no corta el gasto.
+
+![El presupuesto mensual del proyecto, con sus alertas al 50 y 80 por ciento](docs/img/presupuesto.png)
+
+*Capturado el día del despliegue: GCP puede tardar 24 horas en registrar los cargos, así que
+ese 0.00 todavía no es el costo real.*
+
+## Evaluación
+
+El golden set (`src/evals/golden.yaml`) tiene 35 preguntas en siete grupos de 5: brecha de
+vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance, premisa falsa y
+RMF. Cada respuesta se comprueba con código, sin un LLM que califique, y un test revisa que
+la cita de evidencia de cada caso aparezca en el texto ingerido.
+
+```bash
+make nube-evals ARGS="--modos agente"             # el agente, en la nube
+make nube-evals ARGS="--modos agente --juez"      # + faithfulness y relevancia (DeepEval)
+make eval-comparar                                # en local: RAG con reranker contra agente
+make eval-comparar ARGS="--solo G11 G13"          # solo esos casos, para depurar
+make eval-comparar ARGS="--modelo gpt-6-luna --modos agente"
+make eval-busqueda                                # solo la búsqueda: vector contra reranker
+```
+
+Cada corrida escribe un CSV con una fila por caso y modo: en el bucket de datos si corrió en
+la nube, y en `resultados/` si fue local.
+
+## Calidad
+
+```bash
+make check      # ruff, formato, Pyright strict y unit tests
+make test-int   # integración contra Postgres real (testcontainers)
+```
+
+En cada push, GitHub Actions corre lo anterior, revisa el formato y la validez de `infra/`, y
+pasa Trivy por dependencias, secretos y configuración.
+
+![Los cuatro jobs de CI en verde](docs/img/ci.png)
+
+## Desarrollo local
+
+La misma app corre en Docker, con Postgres y Langfuse propios (pide unos 4 GB de RAM libres):
+
+```bash
+make install env                 # luego pegue las llaves de los modelos en el .env
+make up                          # Postgres, Chainlit, la API y Langfuse
+make migrate ingest              # tablas y corpus
+make usuario U=jluis ROL=admin   # su usuario
+```
 
 | Dónde | Para qué |
 |---|---|
-| <http://localhost:8000> | Chainlit: el chat en blanco y negro, con cada paso del agente visible y memoria por chat |
+| <http://localhost:8000> | El chat |
 | <http://localhost:8001/docs> | La API, con su documentación interactiva |
-| <http://localhost:3000> | Langfuse: una traza por pregunta, agrupadas por chat y por usuario |
+| <http://localhost:3000> | Langfuse |
 | `make agente P="¿Qué dice el artículo 69-B del CFF?"` | El agente en la terminal, paso a paso |
-| `make grafo` | El diagrama del grafo, generado del código |
-
-**Modelo.** El usuario elige entre Claude Haiku 5.5 y GPT-6 Luna (catálogo en
-`src/app/llm/modelos.py`). En Chainlit es el perfil de arriba, fijo por chat; en la API, el
-campo `modelo`; en la terminal y en `eval-comparar`, `--modelo`. Sin elegir, `ANTHROPIC_MODEL`.
-El id del modelo queda en la respuesta, en la tabla `consumo` y en la traza de Langfuse
-(etiqueta `modelo:<id>`). Luna necesita `OPENAI_API_KEY`.
-
-La API usa los mismos usuarios (HTTP Basic), límites y trazas que Chainlit:
 
 ```bash
 curl -u jluis http://localhost:8001/query -H 'Content-Type: application/json' \
      -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?", "modelo": "gpt-6-luna"}'
 ```
 
-Devuelve `respuesta`, `modelo`, `articulos` (los que leyó el agente), `llamadas`,
-`costo_usd`, `latencia_s` y `conversacion`; mándela en la siguiente pregunta para continuar
-el hilo (aunque cambie de modelo).
-
-Límites del rol `usuario`: 20 preguntas por hora y 0.10 USD por día (`LIMITE_PREGUNTAS_HORA`,
-`LIMITE_USD_DIA`), sumando todos los modelos; `admin` no tiene. Una pregunta rechazada no
-llama al modelo.
-
-Langfuse entra con `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` del `.env`; el
-proyecto y sus llaves se crean solos en el primer arranque. Una cuenta creada a mano en la
-interfaz no ve ese proyecto: hay que entrar con ese usuario o invitar la cuenta.
-
-## Costos
-
-Con Haiku 5.5 (0.10 USD por millón de tokens de entrada, 0.50 de salida; GPT-6 Luna cobra
-lo mismo hasta 272K tokens de prompt, y su razonamiento se cobra como salida):
-
-| | Costo | Tiempo |
-|---|---|---|
-| Una pregunta al agente | ~0.002 USD | ~7 s |
-| `make eval-comparar ARGS="--modos agente"` (35 preguntas) | ~0.06 USD | ~6 min |
-| `make eval-comparar` (rag_rerank y agente) | ~0.10 USD | ~7 min |
-| Lo mismo con `--juez` | ~0.45 USD | ~35 min |
-| Ingesta completa (embeddings de Voyage, ~1.35 M de tokens con la RMF) | centavos | minutos |
-
-Cada corrida de evals tiene un tope de gasto (`--tope`, 0.50 USD por omisión) que la detiene
-antes de pasarse.
-
-## Evaluación
-
-```bash
-make eval-comparar                          # golden set: rag_rerank y agente
-make eval-comparar ARGS="--solo G11 G13"    # solo esos casos, para depurar
-make eval-comparar ARGS="--modelo gpt-6-luna --modos agente"  # el agente con Luna
-make eval-comparar ARGS="--juez"            # + faithfulness y relevancia (DeepEval, Haiku de juez)
-make eval-comparar ARGS="--modos rag_vector rag_rerank agente --juez --tope 0.70"
-make eval-comparar ARGS="--modos sin_rag rag_rerank agente"  # agrega lo que Claude sabe sin buscar
-make eval-comparar ARGS="--recalificar resultados/comparacion-....csv"  # sin APIs
-make eval-busqueda                          # solo la búsqueda, sin Claude: vector vs rerank
-```
-
-El golden set (`src/evals/golden.yaml`) tiene 35 preguntas en siete grupos de 5: brecha de
-vocabulario, puente ley-reglamento, ambiguas, por número, fuera de alcance, premisa falsa y
-RMF (G31–G35, agregado en la Fase 4).
-Cada respuesta esperada se comprueba con código, sin un LLM que califique, y un test revisa
-que la cita de evidencia de cada caso aparezca en el texto ingerido.
-
-Cada corrida escribe `resultados/comparacion-AAAAMMDD-HHMM.csv`, una fila por caso y modo,
-y al final imprime aciertos por modo y por grupo, qué casos corrige cada modo, la tabla del
-juez si se pidió y la tabla de criterios de éxito.
-
-`--juez` agrega dos métricas de DeepEval con Claude como juez a través de `llm/`.
-Faithfulness mide si cada afirmación se apoya en lo que leyó ese modo; answer relevancy,
-si la respuesta se queda en la pregunta. Acertar y no inventar son cosas distintas: una
-respuesta puede dar el dato correcto y agregar algo que la ley no dice. El juez se salta las
-preguntas fuera de alcance, y la telemetría de DeepEval está apagada.
-
-## Calidad
-
-```bash
-make check      # lo mismo que CI: ruff, formato, Pyright strict y unit tests
-make test-int   # tests contra Postgres real (Docker vía testcontainers)
-make format     # formatea y corrige lo automático
-```
-
-Para correr los de integración contra un Postgres vacío propio:
-`TEST_DATABASE_URL=postgresql://... make test-int`. La regresión contra el corpus
-(`tests/test_corpus.py`) se salta si los PDFs no están en `data/`.
-
-CI (GitHub Actions) corre ruff, Pyright y los unit tests en cada push y PR, y después los de
-integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile.
+La API devuelve `respuesta`, `modelo`, `articulos`, `llamadas`, `costo_usd`, `latencia_s` y
+`conversacion`, que se manda en la siguiente pregunta para continuar el hilo. `make` sin
+argumentos lista todos los comandos.
 
 ## Estructura
 
 ```
-migrations/     SQL numerado (yoyo), con rollback: 001 ordenamientos, chunks y referencias;
-                002 derogados y normas externas; 003 usuarios; 004 consumo;
-                005 modelo en consumo; 006 la RMF; 007 intentos de login;
-                008 borra las tablas de chats guardados
-data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml
-src/app/        config, migrate, ingest/ (PDF → chunks y referencias; rmf.py para la RMF),
-                busqueda, llm/ (Claude, OpenAI, catálogo de modelos, caché, precios),
-                tools/ (las cinco herramientas), agente/ (grafo, prompt, fábrica),
-                observabilidad (Langfuse), usuarios, limites, api (FastAPI)
+infra/base/     OpenTofu: red, Cloud SQL, buckets, secretos, cuentas y presupuesto
+infra/app/      OpenTofu: los dos servicios y los cuatro jobs de Cloud Run
+scripts/        nube.sh (los comandos nube-*) y utilidades
+migrations/     SQL numerado (yoyo), con rollback
+src/app/        config, ingest/ (PDF → chunks y referencias), busqueda, llm/ (modelos, caché,
+                precios), tools/ (las cinco herramientas), agente/ (grafo, prompt, fábrica),
+                observabilidad, usuarios, limites y api (FastAPI)
 src/ui/         Chainlit
-public/         tema blanco y negro de Chainlit: colores, CSS, logos e íconos
-.chainlit/      configuración y traducción al español de Chainlit (versionadas)
-src/evals/      golden set, eval-comparar, eval-busqueda y el juez de DeepEval
+src/evals/      golden set, comparación, búsqueda y el juez de DeepEval
 tests/          unit e integración
+docs/img/       capturas de este README
 ```
+
+---
+
+Información general; no constituye asesoría fiscal.
