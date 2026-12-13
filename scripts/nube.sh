@@ -71,13 +71,14 @@ etiqueta() {
 }
 
 # Construye app y evals desde el commit, no desde la carpeta: lo que no está en git no entra.
+# Sin --provenance, cada imagen es una sola versión en Artifact Registry, que conserva 5.
 imagen() {
     local tag nombre
     tag=$(etiqueta)
     nube auth print-access-token |
         docker login -u oauth2accesstoken --password-stdin "https://$REGISTRO" >/dev/null
     for nombre in app evals; do
-        git archive "$tag" | docker build --platform linux/amd64 --target "$nombre" \
+        git archive "$tag" | docker build --platform linux/amd64 --provenance=false --target "$nombre" \
             -t "$REPOSITORIO/$nombre:$tag" -
         docker push "$REPOSITORIO/$nombre:$tag"
     done
@@ -128,7 +129,7 @@ correr() {
             --format='value(status.completionTime)')
     done
     sleep 5 # los registros llegan con unos segundos de retraso
-    nube logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=$ejecucion" \
+    nube logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=$ejecucion AND NOT textPayload=~\"mount-id=|^GCSFuse\"" \
         --order=asc --limit=1000 --format='value(textPayload)'
     exitosas=$(nube run jobs executions describe "$ejecucion" --region="$REGION" \
         --format='value(status.succeededCount)')
@@ -170,13 +171,23 @@ politica() {
     nube sql instances describe "$INSTANCIA" --format='value(settings.activationPolicy)'
 }
 
+# Encender puede tardar más de 10 minutos, y sin --async gcloud se rinde antes.
+cambiar_politica() {
+    local operacion
+    nube sql instances patch "$INSTANCIA" --activation-policy="$1" --async >/dev/null
+    operacion=$(nube sql operations list --instance="$INSTANCIA" --filter='status!=DONE' \
+        --limit=1 --format='value(name)')
+    [[ -z $operacion ]] || nube sql operations wait "$operacion" --timeout=unlimited >/dev/null
+}
+
 encender() {
-    nube sql instances patch "$INSTANCIA" --activation-policy=ALWAYS
+    echo "Encendiendo la base; puede tardar varios minutos..."
+    cambiar_politica ALWAYS
     echo "Base encendida. Al terminar: make nube-apagar"
 }
 
 apagar() {
-    nube sql instances patch "$INSTANCIA" --activation-policy=NEVER
+    cambiar_politica NEVER
     check
 }
 

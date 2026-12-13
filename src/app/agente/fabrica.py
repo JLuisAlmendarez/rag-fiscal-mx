@@ -5,17 +5,14 @@ agente. Chainlit y la API usan `abrir_servicio`: un solo juego de agentes, conex
 por proceso, para todos los usuarios.
 """
 
-import asyncio
-import logging
-from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import asynccontextmanager, suppress
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from app.agente.grafo import Grafo, Limites, construir_grafo
-from app.agente.memoria import abrir_memoria, borrar_viejas
+from app.agente.grafo import Grafo, Limites, construir_grafo, crear_memoria
 from app.agente.prompt import SISTEMA
 from app.busqueda import Conexion, VoyageReranker
 from app.config import Settings
@@ -33,11 +30,6 @@ from app.postgres import Base, Consultas
 from app.tools.buscar import HERRAMIENTA as BUSCAR
 from app.tools.buscar import Buscador, referencias
 from app.tools.normas import Normas
-
-logger = logging.getLogger(__name__)
-
-CONEXIONES_MEMORIA = 2  # de las `db_conexiones`; las demás son para consultas
-UN_DIA_S = 24 * 60 * 60
 
 
 class ConfiguracionAgenteError(Exception):
@@ -94,47 +86,29 @@ class Servicio:
     """Lo que comparten todas las preguntas de un proceso."""
 
     base: Consultas
+    memoria: BaseCheckpointSaver[str]  # en RAM: las conversaciones no se guardan en la base
     agentes: Mapping[str, Grafo]  # id del modelo → su agente (solo los que tienen llave)
     no_disponibles: Mapping[str, str]  # id del modelo → por qué no está (p. ej., falta su llave)
 
 
-@asynccontextmanager
-async def abrir_servicio(settings: Settings) -> AsyncGenerator[Servicio]:
-    """Abre conexiones y memoria, y arma un agente por modelo del catálogo de chat.
+@contextmanager
+def abrir_servicio(settings: Settings) -> Generator[Servicio]:
+    """Abre las conexiones y arma un agente por modelo del catálogo de chat.
 
     Los agentes comparten la memoria: una conversación puede cambiar de modelo. Arranca aunque
     la base no responda; en ese caso fallan las consultas, no el proceso.
     """
-    consultas = max(settings.db_conexiones - CONEXIONES_MEMORIA, 1)
-    memoria_max = settings.db_conexiones - consultas
-    with Base(settings.database_url, consultas) as base:
-        async with abrir_memoria(settings.database_url, memoria_max) as memoria:
-            agentes: dict[str, Grafo] = {}
-            no_disponibles: dict[str, str] = {}
-            for m in modelos_de_chat():
-                try:
-                    llm = crear_llm(settings, m.id)
-                    agentes[m.id] = crear_agente(settings, base, llm, memoria=memoria)
-                except (ConfiguracionLLMError, ConfiguracionAgenteError) as e:
-                    no_disponibles[m.id] = str(e)
-            limpieza = asyncio.create_task(_limpiar_cada_dia(base, settings.conversaciones_dias))
+    with Base(settings.database_url, settings.db_conexiones) as base:
+        memoria = crear_memoria()
+        agentes: dict[str, Grafo] = {}
+        no_disponibles: dict[str, str] = {}
+        for m in modelos_de_chat():
             try:
-                yield Servicio(base, agentes, no_disponibles)
-            finally:
-                limpieza.cancel()
-                with suppress(asyncio.CancelledError):
-                    await limpieza
-
-
-async def _limpiar_cada_dia(base: Consultas, dias: int) -> None:
-    """Borra las conversaciones viejas al arrancar y luego una vez al día."""
-    while True:
-        try:
-            if n := await asyncio.to_thread(borrar_viejas, base, dias):
-                logger.info("Conversaciones borradas por antigüedad: %d", n)
-        except psycopg.Error as e:  # base apagada o sin migrar: se reintenta mañana
-            logger.warning("No se pudieron borrar las conversaciones viejas: %s", e)
-        await asyncio.sleep(UN_DIA_S)
+                llm = crear_llm(settings, m.id)
+                agentes[m.id] = crear_agente(settings, base, llm, memoria=memoria)
+            except (ConfiguracionLLMError, ConfiguracionAgenteError) as e:
+                no_disponibles[m.id] = str(e)
+        yield Servicio(base, memoria, agentes, no_disponibles)
 
 
 def articulos_leidos(mensajes: Sequence[Mensaje]) -> list[str]:

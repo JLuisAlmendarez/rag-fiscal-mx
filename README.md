@@ -112,9 +112,9 @@ Decisiones principales (el detalle está en el doc de arquitectura):
 - **RMF por regla:** un lector propio corta el PDF del DOF por su formato (negritas,
   cursivas y márgenes), y las aristas salen del fundamento de cada regla. Es la versión del
   28-12-2025, sin modificaciones ni anexos; el agente lo avisa cuando cita una regla.
-- **Memoria por chat** en Postgres, con el checkpointer de LangGraph: sobrevive a reinicios y
-  se borra a los 30 días sin preguntas. Recuerda pregunta y respuesta de los últimos 6 turnos,
-  sin los resultados de herramientas, para que el costo no crezca con cada turno.
+- **Memoria por chat** con el checkpointer de LangGraph, en RAM: las conversaciones no se
+  guardan en la base. Recuerda pregunta y respuesta de los últimos 6 turnos, sin los
+  resultados de herramientas, para que el costo no crezca con cada turno.
 - **Conexiones con tope:** Chainlit y la API usan cada una un máximo de 5 (`DB_CONEXIONES`),
   compartidas por todos los chats. Se prestan por consulta, no por pregunta.
 - **Langfuse autohospedado** en lugar de LangSmith: las preguntas pueden traer RFC o montos,
@@ -252,8 +252,8 @@ integración; aparte, Trivy revisa dependencias, secretos y el Dockerfile.
 ```
 migrations/     SQL numerado (yoyo), con rollback: 001 ordenamientos, chunks y referencias;
                 002 derogados y normas externas; 003 usuarios; 004 consumo;
-                005 modelo en consumo; 006 la RMF; 007 intentos de login
-                (las tablas de la memoria las crea LangGraph en el mismo make migrate)
+                005 modelo en consumo; 006 la RMF; 007 intentos de login;
+                008 borra las tablas de chats guardados
 data/           PDFs (no se versionan; se montan como volumen) e imagenes.yaml
 src/app/        config, migrate, ingest/ (PDF → chunks y referencias; rmf.py para la RMF),
                 busqueda, llm/ (Claude, OpenAI, catálogo de modelos, caché, precios),

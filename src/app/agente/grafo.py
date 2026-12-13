@@ -166,14 +166,9 @@ TIPOS_GUARDABLES = [
 ] + [("app.agente.grafo", "Reemplazar")]
 
 
-def crear_serde() -> JsonPlusSerializer:
-    return JsonPlusSerializer(allowed_msgpack_modules=TIPOS_GUARDABLES)
-
-
 def crear_memoria() -> InMemorySaver:
-    """Checkpointer en memoria del proceso, para los tests. Chainlit y la API usan el de
-    Postgres (app/agente/memoria.py)."""
-    return InMemorySaver(serde=crear_serde())
+    """Checkpointer en memoria del proceso: se pierde al reiniciar (como el chat)."""
+    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=TIPOS_GUARDABLES))
 
 
 def _pedidas(estado: Estado) -> tuple[LlamadaHerramienta, ...]:

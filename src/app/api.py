@@ -10,7 +10,7 @@
   respondió. Un modelo sin llave en `.env` responde 503.
 - Memoria: la respuesta trae `conversacion`; mandarla en la siguiente pregunta continúa el
   hilo. Cada hilo es del usuario que lo abrió: otro usuario con el mismo id abre uno nuevo.
-  Se guarda en Postgres y se borra a los 30 días sin preguntas (`CONVERSACIONES_DIAS`).
+  Vive en la RAM del proceso: se pierde al reiniciar.
   Los agentes de todos los modelos comparten la memoria: si una conversación cambia de
   modelo, el nuevo recibe las preguntas y respuestas anteriores (no el razonamiento).
 - Respuesta: el texto, los artículos que leyó el agente, llamadas, costo y latencia.
@@ -156,7 +156,7 @@ def crear_app(contexto: Contexto | None = None) -> FastAPI:
             yield
             return
         settings = get_settings()
-        async with abrir_servicio(settings) as servicio:
+        with abrir_servicio(settings) as servicio:
             cuota = Cuota(
                 settings.limite_preguntas_hora, settings.limite_usd_dia, settings.zona_horaria
             )

@@ -19,9 +19,9 @@ id va a la traza de Langfuse y a la tabla `consumo`.
 Entrada: usuario y contraseña (tabla `usuarios`; se crean con `make usuario`). Sin
 CHAINLIT_AUTH_SECRET en el entorno, Chainlit no arranca.
 
-Memoria: cada chat es un hilo del checkpointer de LangGraph (`thread_id` = usuario y sesión
-de Chainlit), guardado en Postgres. El agente recuerda las preguntas y respuestas de los
-últimos turnos (`MEMORIA_TURNOS`); un chat nuevo empieza de cero.
+Memoria: cada chat es un hilo del checkpointer de LangGraph (`thread_id` = la sesión de
+Chainlit). El agente recuerda las preguntas y respuestas de los últimos turnos
+(`MEMORIA_TURNOS`). Vive en RAM: se pierde al cerrar el chat o reiniciar el servidor.
 
 Conexiones: todos los chats comparten los agentes y el pool de `abrir_servicio`.
 
@@ -33,7 +33,7 @@ paquete `app`.
 """
 
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Literal, cast
@@ -84,20 +84,16 @@ class Proceso:
 
     def __init__(self) -> None:
         self._servicio: Servicio | None = None
-        self._pila = AsyncExitStack[bool | None]()
-        self._candado = asyncio.Lock()
+        self._pila = ExitStack[bool | None]()
 
-    async def servicio(self) -> Servicio:
-        async with self._candado:
-            if self._servicio is None:
-                self._servicio = await self._pila.enter_async_context(
-                    abrir_servicio(get_settings())
-                )
-            return self._servicio
+    def servicio(self) -> Servicio:
+        if self._servicio is None:
+            self._servicio = self._pila.enter_context(abrir_servicio(get_settings()))
+        return self._servicio
 
-    async def cerrar(self) -> None:
+    def cerrar(self) -> None:
         self._servicio = None
-        await self._pila.aclose()
+        self._pila.close()
 
 
 proceso = Proceso()
@@ -105,12 +101,12 @@ proceso = Proceso()
 
 @cl.on_app_startup
 async def arrancar() -> None:
-    await proceso.servicio()
+    proceso.servicio()
 
 
 @cl.on_app_shutdown
 async def apagar() -> None:
-    await proceso.cerrar()
+    proceso.cerrar()
 
 
 # --- Sesión -------------------------------------------------------------------------
@@ -130,7 +126,7 @@ def sin_historial() -> BaseDataLayer:
 @cl.password_auth_callback
 async def entrar(nombre: str, contrasena: str) -> cl.User | None:
     """Login de Chainlit: usuario y contraseña de la tabla `usuarios` (`make usuario`)."""
-    base = (await proceso.servicio()).base
+    base = proceso.servicio().base
     # scrypt tarda ~50 ms a propósito: en un hilo, para no detener a los demás chats.
     usuario = await asyncio.to_thread(autenticar, base, nombre, contrasena)
     if usuario is None:
@@ -190,7 +186,7 @@ def _modelo_elegido() -> Modelo:
 
 @cl.on_chat_start
 async def inicio() -> None:
-    servicio = await proceso.servicio()
+    servicio = proceso.servicio()
     modelo = _modelo_elegido()
     grafo = servicio.agentes.get(modelo.id)
     if grafo is None:
@@ -199,6 +195,12 @@ async def inicio() -> None:
         return
     cl.user_session.set("grafo", grafo)
     cl.user_session.set("modelo", modelo)
+
+
+@cl.on_chat_end
+async def fin() -> None:
+    """Olvida la conversación: la memoria es de todo el proceso y no se vacía sola."""
+    await proceso.servicio().memoria.adelete_thread(cl.context.session.id)
 
 
 # --- Una pregunta -------------------------------------------------------------------
@@ -222,9 +224,8 @@ async def pregunta(mensaje: cl.Message) -> None:
     usuario = usuario_cl.identifier if usuario_cl else settings.usuario_local
     metadatos = cast("dict[str, object]", usuario_cl.metadata) if usuario_cl else {}
     rol = str(metadatos.get("rol", "usuario")) if usuario_cl else "admin"
-    # Como en la API, el hilo lleva el nombre del usuario: las dos guardan en la misma tabla.
-    hilo = f"{usuario}:{cl.context.session.id}"
-    base = (await proceso.servicio()).base
+    sesion = cl.context.session.id
+    base = proceso.servicio().base
     cuota = Cuota(settings.limite_preguntas_hora, settings.limite_usd_dia, settings.zona_horaria)
     # Antes de llamar al modelo: una pregunta rechazada no cuesta nada.
     if aviso := await asyncio.to_thread(revisar, base, usuario, rol, cuota):
@@ -234,14 +235,14 @@ async def pregunta(mensaje: cl.Message) -> None:
         # Una traza de Langfuse por pregunta; la sesión agrupa las del mismo chat.
         with observador.pregunta(
             mensaje.content,
-            sesion=hilo,
+            sesion=sesion,
             usuario=usuario,
             etiquetas=["chainlit"],
             modelo=modelo.id,
         ) as raiz:
             flujo = grafo.astream(  # pyright: ignore[reportUnknownMemberType]
                 final,
-                {"configurable": {"thread_id": hilo}},
+                {"configurable": {"thread_id": sesion}},
                 stream_mode=["custom", "updates", "values"],
                 # Se guarda el estado solo al terminar la pregunta: no hace falta un
                 # checkpoint por paso, y si la pregunta falla a medias no queda en el historial.
