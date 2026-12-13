@@ -34,7 +34,6 @@ midieron en esa corrida.
 | Llamadas a herramientas | ≤ 3 de promedio | 1.9 |
 | Latencia p95 | < 20 s | 9.2 s |
 | Errores | — | 0 |
-| Costo de la corrida | tope de 0.50 USD | 0.059 USD |
 | Faithfulness (DeepEval)† | ≥ 0.85 | 0.98 |
 | Answer relevancy (DeepEval)† | ≥ 0.80 | 0.95 |
 
@@ -62,7 +61,6 @@ preguntas de antes de la RMF:
 |---|---|---|
 | Aciertos (valor esperado en la respuesta) | 25/30 | **29/30** |
 | Hit | 23/25 | **25/25** |
-| Costo por pregunta | ~0.001 USD | ~0.002 USD |
 
 El agente también encuentra un artículo derogado que la búsqueda no trae, porque lo pide por
 número en lugar de buscarlo por parecido.
@@ -141,7 +139,7 @@ texto en leyes y reglamentos, y del fundamento de cada regla en la RMF. Límites
 ```bash
 make nube-encender                    # enciende Cloud SQL; tarda de 10 a 13 minutos
 make nube-usuario U=jluis ROL=admin   # la primera vez: crea su usuario
-make nube-evals ARGS="--modos agente" # opcional: el golden set, ~0.06 USD y ~6 minutos
+make nube-evals ARGS="--modos agente" # opcional: el golden set, ~6 minutos
 make nube-apagar                      # al terminar; ~1 minuto, y comprueba que quedó apagada
 ```
 
@@ -201,24 +199,14 @@ arrancar una instancia nueva.
 - **Límites del rol `usuario`:** 20 preguntas por hora y 0.10 USD por día. Una pregunta
   rechazada no llama al modelo.
 
-## Costos
+## Control de gasto
 
-| | Costo | Tiempo |
-|---|---|---|
-| Una pregunta al agente | ~0.002 USD | ~6 s |
-| Golden set en la nube (35 preguntas) | ~0.06 USD | ~6 min |
-| Cloud SQL encendida (`db-f1-micro`) | ~0.01 USD por hora | |
-| Cloud SQL apagada | solo el disco de 10 GB | |
-| Cloud Run sin uso | 0 | |
-
-Son estimados, salvo las evals, que se midieron. Cada corrida de evals tiene un tope de 0.50
-USD que la detiene antes de pasarse, y un presupuesto mensual de 180 MXN avisa por correo al
-50% y al 80%, tanto del gasto real como del proyectado. Avisa, pero no corta el gasto.
+- **Presupuesto mensual en OpenTofu**, con avisos por correo al 50% y al 80%, tanto del gasto
+  real como del proyectado. Avisa, pero no corta el gasto.
+- **`make nube-check`** falla si la base quedó encendida.
+- **Topes en la app:** por pregunta, por usuario al día y por corrida de evals.
 
 ![El presupuesto mensual del proyecto, con sus alertas al 50 y 80 por ciento](docs/img/presupuesto.png)
-
-*Capturado el día del despliegue: GCP puede tardar 24 horas en registrar los cargos, así que
-ese 0.00 todavía no es el costo real.*
 
 ## Evaluación
 
