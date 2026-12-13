@@ -54,6 +54,9 @@ En las dos fallas (G16 y G33) el agente encontró el artículo y la respuesta tr
 que falló es el bloque JSON que se califica, que no lo incluyó. La corrida local anterior
 también dio 33/35, con un p95 de 8.1 s.
 
+**Con 10 preguntas a la vez**, en tres rondas contra la API en Cloud Run: 30 de 30 respondidas,
+en 5 a 7.5 segundos, sin pasar de las 5 conexiones a la base que tiene como tope.
+
 **¿Vale la pena un agente?** Contra un RAG de una sola llamada, en local y con las 30
 preguntas de antes de la RMF:
 
@@ -97,6 +100,7 @@ flowchart LR
 | Servicios de 0 a 1 instancia | Sin uso no cuestan. El máximo de 1 mantiene el tope de conexiones a la base, que es por instancia |
 | Base que se enciende y se apaga | Es lo único que cobra por hora. Entre sesiones solo se paga el disco |
 | OpenTofu en dos stacks | `infra/base` (red, base, secretos) casi no cambia; `infra/app` (servicios y jobs) cambia con cada versión |
+| Despliegue con aprobación | GitHub Actions construye y planea; nada cambia en la nube hasta aprobarlo, y se aplica ese mismo plan |
 | Imagen etiquetada con el commit | Se construye desde git, no desde la carpeta, y volver atrás es desplegar otro commit |
 | Chats en memoria | Las conversaciones no se guardan en la base; se pierden al cerrar el chat o al reiniciar el servicio |
 
@@ -158,6 +162,33 @@ chat y por usuario. Las de las evals llevan su propia etiqueta.
 *Casi todas son de las evals. Las dos de arriba no tienen respuesta porque se hicieron con la
 base apagada.*
 
+## Despliegue continuo
+
+Cada cambio de código en `gcp` corre [`despliegue.yml`](.github/workflows/despliegue.yml):
+
+```mermaid
+flowchart LR
+    P[push a gcp] --> CI[CI<br/>tests, tipos, Trivy]
+    CI --> PL[plan<br/>construye las imágenes<br/>y guarda el plan]
+    PL --> AP{{aprobación<br/>en GitHub}}
+    AP --> J[jobs<br/>imagen nueva]
+    J --> M[migraciones]
+    M --> S[servicios<br/>imagen nueva]
+```
+
+![El primer despliegue en GitHub Actions: CI, plan y desplegar en verde](docs/img/despliegue.png)
+
+*El primer despliegue. Los 12 minutos incluyen la espera de la aprobación; aplicarlo tomó 3 y
+medio.*
+
+- **Sin llaves guardadas:** GitHub entra a GCP con Workload Identity Federation, que da
+  credenciales de minutos y solo acepta este repo y la rama `gcp`.
+- **Dos cuentas:** la que planea no puede desplegar, y la que despliega solo funciona después
+  de la aprobación. Ninguna puede abrir la API al público ni escribir el estado de `infra/base`.
+- **Migraciones antes que servicios:** si una falla, Chainlit y la API siguen en la versión
+  anterior.
+- La base tiene que estar encendida al aprobar; si no, el despliegue se detiene sin cambiar nada.
+
 ## Desplegar desde cero
 
 Hace falta un proyecto de GCP con facturación, [uv](https://docs.astral.sh/uv/), Docker,
@@ -171,9 +202,8 @@ make nube-bootstrap   # APIs mínimas y el bucket del estado de OpenTofu
 make nube-base-up     # red, Cloud SQL, buckets, secretos y presupuesto; pide confirmación
 make nube-secretos    # sube las llaves del .env a Secret Manager
 make nube-imagen      # construye las imágenes del commit actual y las sube
-make nube-app-up      # despliega los servicios y los jobs; pide confirmación
+make nube-app-up      # despliega los jobs, crea las tablas y despliega los servicios
 make nube-datos       # sube los PDFs al bucket
-make nube-migrar      # crea las tablas
 make nube-ingesta     # PDFs → chunks, vectores y referencias
 ```
 
@@ -181,14 +211,15 @@ Los PDFs no se versionan. Se esperan en `data/leyes/{CFF,LISR,LIVA}.pdf`,
 `data/reglamentos/{RCFF,RLISR,RLIVA}.pdf` (de diputados.gob.mx) y `data/rmf/RMF_2026.pdf` (del
 DOF, 28-12-2025). Repetir la ingesta sin cambios no gasta tokens.
 
-Para una versión nueva bastan `make nube-imagen` y `make nube-app-up`; para volver a una
-anterior, `make nube-app-up TAG=<commit>`. Una llave cambiada en Secret Manager se lee al
+Para desplegar desde GitHub en otro repo, cambie `repositorio_id` en `infra/base` y corra una
+vez `make nube-github`, que crea los entornos y las variables. Para volver a una versión
+anterior, `make nube-app-up TAG=<commit>`, con la base encendida. Una llave cambiada en Secret Manager se lee al
 arrancar una instancia nueva.
 
 ## Seguridad
 
-- **Una cuenta de servicio por pieza**, sin llaves descargables ni roles a nivel de proyecto.
-  Cada una lee solo los secretos que tiene asignados.
+- **Una cuenta de servicio por pieza**, sin llaves descargables. Las de la app no tienen roles
+  a nivel de proyecto, y cada una lee solo los secretos que tiene asignados.
 - **Los secretos no pasan por OpenTofu:** las llaves externas se suben directo a Secret
   Manager, y la contraseña de la base es efímera y no queda en el plan ni en el estado.
 - **La API pide dos cosas:** permiso de IAM para llegar a ella, y usuario y contraseña.
