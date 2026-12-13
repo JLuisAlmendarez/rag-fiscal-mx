@@ -38,3 +38,15 @@ variable "version_secretos" {
   type        = number
   default     = 1
 }
+
+variable "repositorio_id" {
+  description = "Id numérico del repo de GitHub que puede desplegar (gh api repos/DUEÑO/REPO --jq .id)."
+  type        = string
+  default     = "1483836184"
+}
+
+variable "rama_despliegue" {
+  description = "Única rama desde la que se despliega."
+  type        = string
+  default     = "gcp"
+}

@@ -7,7 +7,7 @@
         eval-comparar eval-busqueda probar-llm agente grafo api ui clean \
         nube-bootstrap nube-base-plan nube-base-up nube-secretos nube-encender nube-apagar \
         nube-check nube-imagen nube-app-plan nube-app-up nube-datos nube-migrar \
-        nube-ingesta nube-usuario nube-usuarios nube-evals
+        nube-ingesta nube-usuario nube-usuarios nube-evals nube-github
 
 COMPOSE := docker compose
 
@@ -121,6 +121,9 @@ nube-base-plan: ## Muestra qué cambiaría en infra/base, sin aplicar nada
 nube-base-up: ## Aplica infra/base (red, Cloud SQL, buckets, secretos...); pide confirmación
 	bash scripts/nube.sh base-up
 
+nube-github: ## Una sola vez: entornos y variables del repo para desplegar desde GitHub Actions
+	bash scripts/nube.sh github
+
 nube-secretos: ## Sube las llaves del .env a Secret Manager (solo las que cambiaron)
 	bash scripts/nube.sh secretos
 
@@ -130,7 +133,7 @@ nube-imagen: ## Construye las imágenes del commit actual y las sube a Artifact 
 nube-app-plan: ## Muestra qué cambiaría en infra/app; otra versión con TAG=<commit>
 	TAG="$(TAG)" bash scripts/nube.sh app-plan
 
-nube-app-up: ## Despliega Chainlit, la API y los jobs; pide confirmación. Volver atrás: TAG=<commit>
+nube-app-up: ## Despliega a mano (migra, luego cambia los servicios); pide confirmación. Volver atrás: TAG=<commit>
 	TAG="$(TAG)" bash scripts/nube.sh app-up
 
 nube-datos: ## Sube los PDFs e imagenes.yaml al bucket de datos

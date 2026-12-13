@@ -1,6 +1,18 @@
 # La base no tiene IP pública: toda su administración pasa por estos jobs. Los argumentos de
 # cada ejecución los pone scripts/nube.sh (make nube-ingesta ARGS=...).
 
+# Con cada versión: primero los jobs reciben la imagen nueva, luego corren las migraciones y
+# al final cambian los servicios. Si la migración falla, los servicios siguen en la anterior.
+resource "terraform_data" "migracion" {
+  triggers_replace = var.etiqueta
+
+  provisioner "local-exec" {
+    command = "bash ../../scripts/nube.sh migrar"
+  }
+
+  depends_on = [google_cloud_run_v2_job.jobs]
+}
+
 locals {
   jobs = {
     migrar = {

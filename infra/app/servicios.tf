@@ -93,4 +93,6 @@ resource "google_cloud_run_v2_service" "servicios" {
       }
     }
   }
+
+  depends_on = [terraform_data.migracion]
 }

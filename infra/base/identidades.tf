@@ -1,11 +1,12 @@
-# Una cuenta de servicio por pieza, sin llaves descargables ni roles a nivel de proyecto.
-# Los permisos de `despliegue` llegan con GitHub Actions (etapa 3); hoy no puede hacer nada.
+# Una cuenta de servicio por pieza, sin llaves descargables. Las de la app no tienen roles a
+# nivel de proyecto; los permisos de las dos de GitHub Actions están en github.tf.
 
 locals {
   cuentas = {
     chainlit   = "Chainlit en Cloud Run"
     api        = "API en Cloud Run"
     jobs       = "Migraciones, ingesta, usuarios y evals"
+    plan       = "GitHub Actions: imagen y plan"
     despliegue = "GitHub Actions"
   }
 }

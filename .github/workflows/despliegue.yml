@@ -1,0 +1,95 @@
+name: Despliegue
+
+# Un cambio en gcp pasa por CI, se vuelve imagen y deja un plan a la vista. Nada cambia en la
+# nube hasta que alguien aprueba el entorno `nube`, y entonces se aplica ese mismo plan.
+
+on:
+  push:
+    branches: [gcp]
+    # Solo lo que entra en la imagen o en infra/app: un cambio al README no despliega.
+    paths:
+      - src/**
+      - migrations/**
+      - public/**
+      - .chainlit/**
+      - chainlit.md
+      - Dockerfile
+      - pyproject.toml
+      - uv.lock
+      - infra/app/**
+      - scripts/nube.sh
+      - .github/workflows/despliegue.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NUBE_PROYECTO: ${{ vars.NUBE_PROYECTO }}
+  NUBE_REGION: ${{ vars.NUBE_REGION }}
+  NUBE_LANGFUSE_HOST: ${{ vars.NUBE_LANGFUSE_HOST }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    needs: ci
+    if: github.ref == 'refs/heads/gcp'
+    runs-on: ubuntu-latest
+    environment: plan
+    permissions:
+      contents: read
+      id-token: write # el token que GCP cambia por credenciales
+    outputs:
+      archivo: ${{ steps.plan.outputs.archivo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.NUBE_PROVEEDOR }}
+          service_account: rag-plan@${{ vars.NUBE_PROYECTO }}.iam.gserviceaccount.com
+
+      - name: Construir y subir las imágenes
+        run: bash scripts/nube.sh imagen
+
+      - name: Calcular el plan
+        id: plan
+        env:
+          ARCHIVO: ${{ github.run_id }}-${{ github.run_attempt }}.tfplan
+        run: |
+          bash scripts/nube.sh planear "$ARCHIVO"
+          echo "archivo=$ARCHIVO" >> "$GITHUB_OUTPUT"
+
+  desplegar:
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: nube # espera la aprobación
+    concurrency:
+      group: despliegue
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.NUBE_PROVEEDOR }}
+          service_account: rag-despliegue@${{ vars.NUBE_PROYECTO }}.iam.gserviceaccount.com
+
+      - name: Comprobar que la base está encendida
+        run: bash scripts/nube.sh encendida
+
+      - name: Aplicar el plan aprobado
+        env:
+          ARCHIVO: ${{ needs.plan.outputs.archivo }}
+        run: bash scripts/nube.sh aplicar "$ARCHIVO"

@@ -13,7 +13,12 @@ fallar() {
 }
 
 # Valor de una variable del .env (la última, como python-dotenv), sin comillas alrededor.
+# En GitHub Actions no hay .env: llega como variable de entorno.
 leer() {
+    if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+        printf '%s' "${!1:-}"
+        return
+    fi
     [[ -f .env ]] || fallar "falta el .env (make env)"
     sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r' | sed -E "s/^([\"'])(.*)\1\$/\2/"
 }
@@ -48,9 +53,13 @@ bootstrap() {
     nube storage buckets update "gs://$BUCKET_ESTADO" --versioning
 }
 
+iniciar() {
+    tofu -chdir="infra/$1" init -input=false -reconfigure -backend-config="bucket=$BUCKET_ESTADO"
+}
+
 # tofu <plan|apply> en un stack. apply muestra el plan y pide confirmación.
 stack() {
-    tofu -chdir="infra/$1" init -input=false -reconfigure -backend-config="bucket=$BUCKET_ESTADO"
+    iniciar "$1"
     tofu -chdir="infra/$1" "$2"
 }
 
@@ -84,19 +93,79 @@ imagen() {
     done
 }
 
-app() {
-    local tag host nombre
-    tag=$(etiqueta)
+variables_app() {
+    local host
     host=$(exigir NUBE_LANGFUSE_HOST)
+    export TF_VAR_proyecto=$PROYECTO TF_VAR_region=$REGION TF_VAR_bucket_estado=$BUCKET_ESTADO
+    export TF_VAR_etiqueta=$1 TF_VAR_langfuse_host=$host
+}
+
+app() {
+    local tag nombre
+    tag=$(etiqueta)
     if [[ $1 == apply ]]; then
+        encendida # antes de cambiar los servicios se corren las migraciones
         for nombre in app evals; do
             nube artifacts docker images describe "$REPOSITORIO/$nombre:$tag" >/dev/null 2>&1 ||
                 fallar "falta la imagen $nombre:$tag en Artifact Registry (make nube-imagen)"
         done
     fi
-    export TF_VAR_proyecto=$PROYECTO TF_VAR_region=$REGION TF_VAR_bucket_estado=$BUCKET_ESTADO
-    export TF_VAR_etiqueta=$tag TF_VAR_langfuse_host=$host
+    variables_app "$tag"
     stack app "$1"
+}
+
+# Los dos pasos del despliegue desde GitHub: uno guarda el plan y el otro aplica justo ese. El
+# archivo va al bucket del estado, que es privado; los artifacts de un repo público no lo son.
+planear() {
+    local tag
+    tag=$(etiqueta)
+    variables_app "$tag"
+    iniciar app
+    # Sin bloqueo: la cuenta que planea no puede escribir en el estado.
+    tofu -chdir=infra/app plan -input=false -lock=false -out=despliegue.tfplan
+    nube storage cp infra/app/despliegue.tfplan "gs://$BUCKET_ESTADO/planes/$1"
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+        {
+            echo "Para desplegar \`$tag\`: enciende la base (\`make nube-encender\`) y aprueba."
+            echo '```'
+            tofu -chdir=infra/app show -no-color despliegue.tfplan
+            echo '```'
+        } >>"$GITHUB_STEP_SUMMARY"
+    fi
+}
+
+aplicar() {
+    nube storage cp "gs://$BUCKET_ESTADO/planes/$1" infra/app/despliegue.tfplan
+    iniciar app
+    tofu -chdir=infra/app apply -input=false despliegue.tfplan
+}
+
+# Una sola vez, después de base-up: los dos entornos del repo y las variables del despliegue.
+# `nube` pide la aprobación de quien corre esto, y los dos aceptan solo la rama gcp.
+github() {
+    local repo yo entorno revisores host proveedor
+    repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+    yo=$(gh api user --jq .id)
+    host=$(exigir NUBE_LANGFUSE_HOST)
+    iniciar base >/dev/null
+    proveedor=$(tofu -chdir=infra/base output -raw proveedor_github)
+    for entorno in plan nube; do
+        revisores='[]'
+        [[ $entorno == plan ]] || revisores="[{\"type\": \"User\", \"id\": $yo}]"
+        gh api --silent --method PUT "repos/$repo/environments/$entorno" --input - <<JSON
+{"reviewers": $revisores,
+ "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+        if ! gh api "repos/$repo/environments/$entorno/deployment-branch-policies" \
+            --jq '.branch_policies[].name' | grep -qx gcp; then
+            gh api --silent --method POST \
+                "repos/$repo/environments/$entorno/deployment-branch-policies" -f name=gcp
+        fi
+    done
+    gh variable set NUBE_PROYECTO --body "$PROYECTO"
+    gh variable set NUBE_REGION --body "$REGION"
+    gh variable set NUBE_LANGFUSE_HOST --body "$host"
+    gh variable set NUBE_PROVEEDOR --body "$proveedor"
 }
 
 # El bucket queda con la misma forma que data/.
@@ -112,7 +181,7 @@ datos() {
 correr() {
     local job=$1 ejecucion exitosas fin="" opciones=()
     shift
-    [[ $(politica) == ALWAYS ]] || fallar "la base está apagada (make nube-encender)"
+    encendida
     if (($#)); then
         opciones=("--args=$(
             IFS=,
@@ -171,6 +240,10 @@ politica() {
     nube sql instances describe "$INSTANCIA" --format='value(settings.activationPolicy)'
 }
 
+encendida() {
+    [[ $(politica) == ALWAYS ]] || fallar "la base está apagada (make nube-encender)"
+}
+
 # Encender puede tardar más de 10 minutos, y sin --async gcloud se rinde antes.
 cambiar_politica() {
     local operacion
@@ -200,7 +273,8 @@ check() {
 }
 
 case "${1:-}" in
-    bootstrap | secretos | encender | apagar | check | imagen | datos) "$1" ;;
+    bootstrap | secretos | encender | encendida | apagar | check | imagen | datos | github) "$1" ;;
+    planear | aplicar) "$1" "${2:?falta el nombre del plan}" ;;
     base-plan) base plan ;;
     base-up) base apply ;;
     app-plan) app plan ;;
