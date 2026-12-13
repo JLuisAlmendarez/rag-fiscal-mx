@@ -12,17 +12,15 @@ sus fuentes: el Código Fiscal de la Federación (CFF), la Ley del ISR (LISR), l
 
 <p align="center"><em>El chat en Cloud Run: la respuesta con sus artículos, y debajo cada paso del agente.</em></p>
 
-> **Ramas.** `gcp` (esta) es la principal: la versión en la nube. La que corre completa con
-> Docker Compose está en [`local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/local),
-> y la original, en el tag [`v1.0-local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/v1.0-local).
+> La versión con Docker Compose está en la rama [`local`](https://github.com/JLuisAlmendarez/rag-fiscal-mx/tree/local).
 
-## Resultados en la nube
+## Resultados
 
 Golden set de 35 preguntas verificables, corrido el 2026-12-12 como job de Cloud Run contra
 Cloud SQL, con Claude Haiku 5.5 como modelo del agente. Pasó todos los criterios que se
 midieron en esa corrida.
 
-| Criterio de éxito | Umbral | Nube |
+| Criterio de éxito | Umbral | Resultado |
 |---|---|---|
 | **Aciertos** (valor esperado en la respuesta) | — | **33/35 (94%)** |
 | Jerarquía ley / reglamento* (aproximada) | 100% | 11/11 |
@@ -34,11 +32,8 @@ midieron en esa corrida.
 | Llamadas a herramientas | ≤ 3 de promedio | 1.9 |
 | Latencia p95 | < 20 s | 9.2 s |
 | Errores | — | 0 |
-| Faithfulness (DeepEval)† | ≥ 0.85 | 0.98 |
-| Answer relevancy (DeepEval)† | ≥ 0.80 | 0.95 |
 
-\* No negociables. † Medidas en local y antes de cargar la RMF, sobre 25 casos con Haiku de
-juez; falta repetirlas en la nube.
+\* No negociables.
 
 | Grupo de preguntas | Aciertos | Hit |
 |---|---|---|
@@ -51,22 +46,10 @@ juez; falta repetirlas en la nube.
 | RMF | 4/5 | 5/5 |
 
 En las dos fallas (G16 y G33) el agente encontró el artículo y la respuesta trae el dato; lo
-que falló es el bloque JSON que se califica, que no lo incluyó. La corrida local anterior
-también dio 33/35, con un p95 de 8.1 s.
+que falló es el bloque JSON que se califica, que no lo incluyó.
 
 **Con 10 preguntas a la vez**, en tres rondas contra la API en Cloud Run: 30 de 30 respondidas,
 en 5 a 7.5 segundos, sin pasar de las 5 conexiones a la base que tiene como tope.
-
-**¿Vale la pena un agente?** Contra un RAG de una sola llamada, en local y con las 30
-preguntas de antes de la RMF:
-
-| | RAG con reranker | Agente |
-|---|---|---|
-| Aciertos (valor esperado en la respuesta) | 25/30 | **29/30** |
-| Hit | 23/25 | **25/25** |
-
-El agente también encuentra un artículo derogado que la búsqueda no trae, porque lo pide por
-número en lugar de buscarlo por parecido.
 
 ## Arquitectura
 
@@ -138,7 +121,7 @@ texto en leyes y reglamentos, y del fundamento de cada regla en la RMF. Límites
 - **Memoria por chat:** recuerda pregunta y respuesta de los últimos 6 turnos, sin los
   resultados de herramientas, para que el costo no crezca con cada turno.
 
-## Una sesión en la nube
+## Una sesión
 
 ```bash
 make nube-encender                    # enciende Cloud SQL; tarda de 10 a 13 minutos
@@ -151,6 +134,21 @@ El chat es la URL de `rag-chainlit` en Cloud Run. Con la base apagada la página
 deja entrar ni preguntar.
 
 ![La instancia de Cloud SQL encendida, con 222 MB de 10 GB en uso](docs/img/cloud-sql.png)
+
+### La API
+
+Pide un token de Google, para pasar IAM, y el usuario de la app:
+
+```bash
+URL=$(gcloud run services describe rag-api --region=us-central1 --format='value(status.url)')
+curl -u jluis "$URL/query" \
+     -H "X-Serverless-Authorization: Bearer $(gcloud auth print-identity-token)" \
+     -H 'Content-Type: application/json' \
+     -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?", "modelo": "gpt-6-luna"}'
+```
+
+Devuelve `respuesta`, `modelo`, `articulos`, `llamadas`, `costo_usd`, `latencia_s` y
+`conversacion`, que se manda en la siguiente pregunta para continuar el hilo.
 
 ### Trazas
 
@@ -213,8 +211,8 @@ DOF, 28-12-2025). Repetir la ingesta sin cambios no gasta tokens.
 
 Para desplegar desde GitHub en otro repo, cambie `repositorio_id` en `infra/base` y corra una
 vez `make nube-github`, que crea los entornos y las variables. Para volver a una versión
-anterior, `make nube-app-up TAG=<commit>`, con la base encendida. Una llave cambiada en Secret Manager se lee al
-arrancar una instancia nueva.
+anterior, `make nube-app-up TAG=<commit>`, con la base encendida. Una llave cambiada en Secret
+Manager se lee al arrancar una instancia nueva. `make` sin argumentos lista todos los comandos.
 
 ## Seguridad
 
@@ -247,55 +245,20 @@ RMF. Cada respuesta se comprueba con código, sin un LLM que califique, y un tes
 la cita de evidencia de cada caso aparezca en el texto ingerido.
 
 ```bash
-make nube-evals ARGS="--modos agente"             # el agente, en la nube
-make nube-evals ARGS="--modos agente --juez"      # + faithfulness y relevancia (DeepEval)
-make eval-comparar                                # en local: RAG con reranker contra agente
-make eval-comparar ARGS="--solo G11 G13"          # solo esos casos, para depurar
-make eval-comparar ARGS="--modelo gpt-6-luna --modos agente"
-make eval-busqueda                                # solo la búsqueda: vector contra reranker
+make nube-evals ARGS="--modos agente"                       # el agente
+make nube-evals ARGS="--modos agente --solo G11 G13"        # solo esos casos
+make nube-evals ARGS="--modos agente --modelo gpt-6-luna"   # con el otro modelo
+make nube-evals ARGS="--modos agente --juez"                # + faithfulness y relevancia (DeepEval)
 ```
 
-Cada corrida escribe un CSV con una fila por caso y modo: en el bucket de datos si corrió en
-la nube, y en `resultados/` si fue local.
+Corre como job de Cloud Run, y cada corrida deja en el bucket de datos un CSV con una fila por
+caso.
 
 ## Calidad
 
-```bash
-make check      # ruff, formato, Pyright strict y unit tests
-make test-int   # integración contra Postgres real (testcontainers)
-```
-
-En cada push, GitHub Actions corre lo anterior, revisa el formato y la validez de `infra/`, y
-pasa Trivy por dependencias, secretos y configuración.
-
-![Los cuatro jobs de CI en verde](docs/img/ci.png)
-
-## Desarrollo local
-
-La misma app corre en Docker, con Postgres y Langfuse propios (pide unos 4 GB de RAM libres):
-
-```bash
-make install env                 # luego pegue las llaves de los modelos en el .env
-make up                          # Postgres, Chainlit, la API y Langfuse
-make migrate ingest              # tablas y corpus
-make usuario U=jluis ROL=admin   # su usuario
-```
-
-| Dónde | Para qué |
-|---|---|
-| <http://localhost:8000> | El chat |
-| <http://localhost:8001/docs> | La API, con su documentación interactiva |
-| <http://localhost:3000> | Langfuse |
-| `make agente P="¿Qué dice el artículo 69-B del CFF?"` | El agente en la terminal, paso a paso |
-
-```bash
-curl -u jluis http://localhost:8001/query -H 'Content-Type: application/json' \
-     -d '{"pregunta": "¿Cuánto del aguinaldo no paga ISR?", "modelo": "gpt-6-luna"}'
-```
-
-La API devuelve `respuesta`, `modelo`, `articulos`, `llamadas`, `costo_usd`, `latencia_s` y
-`conversacion`, que se manda en la siguiente pregunta para continuar el hilo. `make` sin
-argumentos lista todos los comandos.
+En cada push y PR, GitHub Actions corre ruff, Pyright strict, los unit tests y los de
+integración contra un Postgres real; revisa el formato y la validez de `infra/`, y pasa Trivy
+por dependencias, secretos y configuración.
 
 ## Estructura
 
